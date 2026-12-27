@@ -4,7 +4,7 @@ Run headless from the project root (the editor must not be open):
   UnrealEditor-Cmd.exe FactoryGame.uproject -run=pythonscript -script="<this file>" -unattended -nullrhi -nosplash
 
 The asset is a Blueprint because SML's Mod Options widgets come from its Blueprint property classes
-(the native UConfigProperty::CreateEditorWidget returns null). Keys must match ReloadFromDDConstants.h.
+(the native UConfigProperty::CreateEditorWidget returns null). Keys must match ReloadFromDDConstants.h (CategoryKeys, LowStockWarningKey, DepotSplitHudKey).
 """
 import unreal
 
@@ -16,7 +16,8 @@ SML_PROPS = "/SML/Interface/UI/Menu/Mods/ConfigProperties"
 
 COMMON_NOTE = (
     "Your inventory or the depot is used first according to the game's own setting,\n"
-    "\"Take from inventory before Dimensional Depot\". In multiplayer the host's or server's switches apply."
+    "\"Take from inventory before Dimensional Depot\".\n"
+    "Applies only to you: in multiplayer each player chooses for themselves."
 )
 
 # key, display name, what it covers. All default on.
@@ -32,6 +33,18 @@ SWITCHES = [
     ("Healing", "Healing items",
      "Eating or using a healing item in your hand takes it from the Dimensional Depot.\n"
      "With inventory first, the item in your hand is used first and its last one stays in hand while the depot has more."),
+]
+
+# Personal switches that are not categories (they don't change what is taken). Default on.
+EXTRA_SWITCHES = [
+    ("LowStockWarning", "Low-stock warning",
+     "Shows a message when what your equipment uses runs low (less than one magazine, 10 fuel items,\n"
+     "2 filters or 5 healing items, counting your inventory and the depot), and again when it runs out.\n"
+     "Only for the kinds switched on above. Applies only to you."),
+    ("DepotSplitHud", "Show inventory + depot on the HUD",
+     "Equipment counters on the HUD show your inventory and the Dimensional Depot separately,\n"
+     "for example \"5 + 35\", so you can see where the next refill comes from.\n"
+     "With this off they show one total. Only for the kinds switched on above. Applies only to you."),
 ]
 
 
@@ -97,11 +110,12 @@ def main():
     existing_properties = root.get_editor_property("section_properties") or {}
 
     section_properties = {}
-    for key, display_name, covers in SWITCHES:
+    entries = [(key, name, f"{covers}\n{COMMON_NOTE}") for key, name, covers in SWITCHES] + EXTRA_SWITCHES
+    for key, display_name, tooltip in entries:
         prop = get_or_create_subobject(existing_properties.get(key), bool_cls, root, key)
         prop.modify()
         prop.set_editor_property("display_name", display_name)
-        prop.set_editor_property("tooltip", f"{covers}\n{COMMON_NOTE}")
+        prop.set_editor_property("tooltip", tooltip)
         prop.set_editor_property("default_value", True)
         prop.set_editor_property("value", True)
         prop.set_editor_property("requires_world_reload", False)
@@ -115,7 +129,7 @@ def main():
     config_id.set_editor_property("config_category", "")
     cdo.set_editor_property("config_id", config_id)
     cdo.set_editor_property("display_name", "Reload From DD")
-    cdo.set_editor_property("description", "Which consumables your equipment takes from the Dimensional Depot.")
+    cdo.set_editor_property("description", "Which consumables your equipment takes from the Dimensional Depot. Each player chooses their own.")
     cdo.set_editor_property("root_section", root)
 
     if not unreal.EditorAssetLibrary.save_loaded_asset(blueprint, False):

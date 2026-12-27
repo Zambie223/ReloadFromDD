@@ -15,15 +15,18 @@ RFDD.Depot Desc_CartridgeStandard -100000
 RFDD.Depot Desc_CartridgeStandard 40
 RFDD.Use empty
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 40, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 40
 RFDD.Use reload
 wait 5
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 15 / 15, spare (as the weapon sees it) 25, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 25
 log ----- AMMO inventory first: inv 5, empty, reload. Expect inv 0, depot down by (mag - 5)
 RFDD.Inv Desc_CartridgeStandard 5
 RFDD.Use empty
 RFDD.Use reload
 wait 5
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 15 / 15, spare (as the weapon sees it) 15, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 15
 log ----- AMMO depot first: inv 5, empty, reload. Expect inv stays 5, depot down by mag
 RFDD.InvFirst 0
 RFDD.Inv Desc_CartridgeStandard clear
@@ -32,6 +35,7 @@ RFDD.Use empty
 RFDD.Use reload
 wait 5
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 15 / 15, spare (as the weapon sees it) 5, can reload yes; Desc_CartridgeStandard_C: inventory 5, depot 0
 RFDD.InvFirst 1
 log ----- AMMO switched off: inventory empty. Expect spare 0, can reload no
 RFDD.Set Ammo false
@@ -39,9 +43,11 @@ wait 2
 RFDD.Inv Desc_CartridgeStandard clear
 RFDD.Use empty
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 0, can reload no; Desc_CartridgeStandard_C: inventory 0, depot 0
 RFDD.Set Ammo true
 wait 2
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 0, can reload no; Desc_CartridgeStandard_C: inventory 0, depot 0
 
 log ===== HEALING (berries). Hand 2, depot 10
 RFDD.Depot Desc_Berry -100000
@@ -50,12 +56,15 @@ RFDD.Equip Desc_Berry arms 2
 wait 3
 log ----- inventory first: eat x2. Expect hand 2->1 (depot 10), then hand stays 1 (depot 9)
 RFDD.Use eat
+expect After:  1 in hand; Desc_Berry_C: inventory 0, depot 10
 wait 1
 RFDD.Use eat
+expect After:  1 in hand; Desc_Berry_C: inventory 0, depot 9
 wait 1
 log ----- depot first: eat. Expect hand stays 1, depot 8
 RFDD.InvFirst 0
 RFDD.Use eat
+expect After:  1 in hand; Desc_Berry_C: inventory 0, depot 8
 wait 1
 RFDD.InvFirst 1
 
@@ -66,6 +75,7 @@ RFDD.Depot Desc_Filter 10
 RFDD.Equip BP_EquipmentDescriptorGasmask head
 wait 3
 RFDD.Use charge head
+expect Equip_GasMask_C: can afford yes
 log ===== FILTERS (hazmat suit, body). Depot 10, inventory 0
 RFDD.Inv Desc_HazmatFilter clear
 RFDD.Depot Desc_HazmatFilter -100000
@@ -73,7 +83,9 @@ RFDD.Depot Desc_HazmatFilter 10
 RFDD.Equip BP_EquipmentDescriptorHazmatSuit body
 wait 3
 RFDD.Use charge body
+expect Equip_HazmatSuit_C: can afford yes
 RFDD.Count Desc_HazmatFilter
+expect Desc_HazmatFilter_C: inventory 0, depot 9
 
 log ===== JETPACK (back). Depot 20 packaged fuel, inventory 0. Expect fuel type available, HUD count 20; after drain + regen, depot 19
 RFDD.Inv Desc_Fuel clear
@@ -82,9 +94,11 @@ RFDD.Depot Desc_Fuel 20
 RFDD.Equip BP_EquipmentDescriptorJetPack back
 wait 3
 RFDD.Use jetpack
+expect HUD count 815, available: Desc_Biofuel_C Desc_Fuel_C; Desc_Biofuel_C: inventory 0, depot 815
 RFDD.Use drain
 wait 6
 RFDD.Use jetpack
+expect HUD count 814, available: Desc_Biofuel_C Desc_Fuel_C; Desc_Biofuel_C: inventory 0, depot 814
 
 log ===== CHAINSAW (arms). Depot 10 solid biofuel, inventory 0. Expect has fuel yes; saw 10000 s burns stored energy, the next takes 1 from the depot
 RFDD.Inv Desc_Biofuel clear
@@ -93,9 +107,11 @@ RFDD.Depot Desc_Biofuel 10
 RFDD.Equip Desc_Chainsaw arms
 wait 3
 RFDD.Use chainsaw
+expect has any fuel yes; Desc_Biofuel_C: inventory 0, depot 10
 RFDD.Use saw 10000
 RFDD.Use saw 10000
 RFDD.Use chainsaw
+expect has any fuel yes; Desc_Biofuel_C: inventory 0, depot 8
 
 log ===== OVERHEAD (hook calls while idling 60 s)
 RFDD.Calls reset

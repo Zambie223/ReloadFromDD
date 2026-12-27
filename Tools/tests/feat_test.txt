@@ -1,0 +1,110 @@
+# 0.2.0 features in single player: ammo cycling with depot-only types, the low-stock warning, this player's own switches.
+# Run with: -ExecCmds="RFDD.ScriptOnLoad <this file>,open Persistent_Level?loadgame=<save>"
+# Changes this machine's ReloadFromDD.cfg while it runs and sets every switch back to true at the end.
+wait 20
+log FEAT START
+RFDD.Status
+RFDD.InvFirst 1
+RFDD.Set LowStockWarning false
+
+log ===== CYCLE: rifle; inventory 10 standard; depot 50 homing; no turbo. Expect the cycle to reach Desc_CartridgeSmartProjectile_C
+RFDD.Equip BP_EquipmentDescriptorRifle arms
+wait 3
+RFDD.Inv Desc_CartridgeStandard clear
+RFDD.Inv Desc_CartridgeSmartProjectile clear
+RFDD.Inv Desc_CartridgeChaos clear
+RFDD.Depot Desc_CartridgeStandard -100000
+RFDD.Depot Desc_CartridgeSmartProjectile -100000
+RFDD.Depot Desc_CartridgeChaos -100000
+RFDD.Inv Desc_CartridgeStandard 10
+RFDD.Depot Desc_CartridgeSmartProjectile 50
+RFDD.Use cycle
+expect Ammo cycled: desired Desc_CartridgeSmartProjectile_C, loaded Desc_CartridgeStandard_C
+RFDD.Use cycle
+expect Ammo cycled: desired Desc_CartridgeStandard_C, loaded Desc_CartridgeStandard_C
+RFDD.Use cycle
+expect Ammo cycled: desired Desc_CartridgeSmartProjectile_C, loaded Desc_CartridgeStandard_C
+log ----- CYCLE with Ammo off: expect only Desc_CartridgeStandard_C (homing is depot-only, so skipped as in the base game)
+RFDD.Set Ammo false
+wait 2
+RFDD.Use cycle
+expect Ammo cycled: desired Desc_CartridgeStandard_C, loaded Desc_CartridgeStandard_C
+RFDD.Use cycle
+expect Ammo cycled: desired Desc_CartridgeStandard_C, loaded Desc_CartridgeStandard_C
+RFDD.Set Ammo true
+wait 2
+
+log ===== LOW STOCK (rifle, standard ammo, magazine 15): total 30 -> no warning
+RFDD.Inv Desc_CartridgeSmartProjectile clear
+RFDD.Depot Desc_CartridgeSmartProjectile -100000
+RFDD.Inv Desc_CartridgeStandard clear
+RFDD.Depot Desc_CartridgeStandard 30
+RFDD.Use cycle
+expect Ammo cycled: desired Desc_CartridgeStandard_C, loaded Desc_CartridgeStandard_C
+RFDD.Set LowStockWarning true
+wait 4
+RFDD.Use stock
+expect Desc_CartridgeStandard_C [Ammo]: total 30, low below 15
+log ----- depot 10 -> expect one "Low-stock warning: Low on ...: 10 left"
+RFDD.Depot Desc_CartridgeStandard -20
+wait 3
+RFDD.Use stock
+expect Desc_CartridgeStandard_C [Ammo]: total 10, low below 15
+log ----- depot 0 -> expect one "Low-stock warning: Out of ..."
+RFDD.Depot Desc_CartridgeStandard -100000
+wait 3
+log ----- restock 30 -> no warning; then 10 -> a new "Low on" warning
+RFDD.Depot Desc_CartridgeStandard 30
+wait 3
+RFDD.Depot Desc_CartridgeStandard -20
+wait 3
+log ----- warning switched off: depot 0 -> expect no warning
+RFDD.Set LowStockWarning false
+wait 2
+RFDD.Depot Desc_CartridgeStandard -100000
+wait 3
+RFDD.Set LowStockWarning true
+wait 2
+log ----- (switched back on while the depot is empty: one "Out of" warning expected just above this line)
+
+log ===== WATCHED: jetpack on the back (expect its current fuel, low below 10) and berries in hand (hand 2 + depot 10 = 12, low below 5)
+RFDD.Depot Desc_Berry -100000
+RFDD.Depot Desc_Berry 10
+RFDD.Equip BP_EquipmentDescriptorJetPack back
+RFDD.Equip Desc_Berry arms 2
+wait 3
+RFDD.Use stock
+expect Desc_Biofuel_C [JetpackFuel]: total 815, low below 10
+expect Desc_Berry_C [Healing]: total 12, low below 5
+log ----- berries: depot 0 -> expect "Low on" berries with 2 left (the hand stack counts)
+RFDD.Depot Desc_Berry -100000
+wait 3
+RFDD.Use stock
+expect Desc_Biofuel_C [JetpackFuel]: total 815, low below 10
+expect Desc_Berry_C [Healing]: total 2, low below 5
+log ----- Healing off for this player -> berries no longer watched
+RFDD.Set Healing false
+wait 2
+RFDD.Use stock
+expect Desc_Biofuel_C [JetpackFuel]: total 815, low below 10
+RFDD.Set Healing true
+wait 2
+
+log ===== AMMO off for this player: rifle spare = inventory only
+RFDD.Equip BP_EquipmentDescriptorRifle arms
+wait 3
+RFDD.Inv Desc_CartridgeStandard clear
+RFDD.Inv Desc_CartridgeStandard 5
+RFDD.Depot Desc_CartridgeStandard 40
+RFDD.Set Ammo false
+wait 2
+RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 5, can reload yes; Desc_CartridgeStandard_C: inventory 5, depot 40
+log ----- Ammo back on: expect spare 45
+RFDD.Set Ammo true
+wait 2
+RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 45, can reload yes; Desc_CartridgeStandard_C: inventory 5, depot 40
+RFDD.Status
+log FEAT DONE
+quit

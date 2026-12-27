@@ -45,4 +45,18 @@ namespace RFDD
 	{
 		return static_cast<uint8>(Category) < static_cast<uint8>(ECategory::Count) ? CategoryKeys[static_cast<uint8>(Category)] : TEXT("?");
 	}
+
+	/** Config key of the personal low-stock warning switch (not a category: it doesn't change what is taken). */
+	inline constexpr const TCHAR* LowStockWarningKey = TEXT("LowStockWarning");
+
+	/** Config key of the personal HUD switch: equipment counters show "inventory + depot" instead of one total. */
+	inline constexpr const TCHAR* DepotSplitHudKey = TEXT("DepotSplitHud");
+
+	/**
+	 * Low-stock warning levels: a warning when the total (inventory + depot) drops below these, and another at zero.
+	 * Weapons use one magazine of the selected ammo instead.
+	 */
+	inline constexpr int32 LowStockFuelItems = 10;
+	inline constexpr int32 LowStockFilters = 2;
+	inline constexpr int32 LowStockHealingItems = 5;
 }

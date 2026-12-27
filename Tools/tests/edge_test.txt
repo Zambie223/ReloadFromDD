@@ -14,6 +14,7 @@ RFDD.Use empty
 RFDD.Use reload
 wait 5
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 15 / 15, spare (as the weapon sees it) 25, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 25
 RFDD.Inv Desc_Cement clear
 
 log E2 depot emptied during the reload timer: inventory 3, depot 10. Expect loaded 3 from the inventory, no partial-remove warning
@@ -26,6 +27,7 @@ RFDD.Use reload
 RFDD.Depot Desc_CartridgeStandard -100000
 wait 5
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 3 / 15, spare (as the weapon sees it) 0, can reload no; Desc_CartridgeStandard_C: inventory 0, depot 0
 
 log E3 not enough for a full magazine: inventory 5, depot 4. Expect loaded 9, inventory 0, depot 0
 RFDD.Inv Desc_CartridgeStandard clear
@@ -35,6 +37,7 @@ RFDD.Use empty
 RFDD.Use reload
 wait 5
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 9 / 15, spare (as the weapon sees it) 0, can reload no; Desc_CartridgeStandard_C: inventory 0, depot 0
 
 log E4 healing with an empty depot: hand 1. Expect the hand empties (vanilla)
 RFDD.Depot Desc_Berry -100000
@@ -43,6 +46,7 @@ wait 3
 RFDD.Use eat
 wait 1
 RFDD.Count Desc_Berry
+expect Desc_Berry_C: inventory 0, depot 0
 
 log E5 Healing switched off: depot 10, hand 2. Expect hand 2 -> 1 -> 0, depot stays 10
 RFDD.Set Healing false
@@ -55,6 +59,7 @@ wait 1
 RFDD.Use eat
 wait 1
 RFDD.Count Desc_Berry
+expect Desc_Berry_C: inventory 0, depot 10
 RFDD.Set Healing true
 wait 2
 
@@ -67,18 +72,23 @@ RFDD.Depot Desc_Fuel 5
 RFDD.Equip BP_EquipmentDescriptorJetPack back
 wait 3
 RFDD.Use jetpack
+expect HUD count 4, available: Desc_Fuel_C; Desc_Fuel_C: inventory 0, depot 4
 RFDD.Use drain
 wait 8
 RFDD.Use jetpack
+expect HUD count 3, available: Desc_Fuel_C; Desc_Fuel_C: inventory 0, depot 3
 RFDD.Count Desc_Fuel
+expect Desc_Fuel_C: inventory 0, depot 3
 
 log E7 jetpack with nothing anywhere. Expect no fuel types available, no refuel, nothing taken
 RFDD.Depot Desc_Fuel -100000
 wait 2
 RFDD.Use jetpack
+expect HUD count 0, available: none; Desc_Fuel_C: inventory 0, depot 0
 RFDD.Use drain
 wait 8
 RFDD.Use jetpack
+expect HUD count 0, available: none; Desc_Fuel_C: inventory 0, depot 0
 
 RFDD.Calls
 log EDGE DONE

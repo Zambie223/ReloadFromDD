@@ -17,3 +17,10 @@ Other facts:
 - `UFGInventoryLibrary::GrabItemsFromInventoryAndCentralStorage` (build costs) has no `IsCentralStorageBuilt()` check.
 - `AFGCentralStorageSubsystem::TryRemoveItemsFromCentralStorage` multicasts `Client_ItemAmountUpdatedInCentralStorage`.
 - Every `exec*` thunk checked (`ActualReload`, `CanReload`, `GetSpareAmmunition`, `CanAffordUse`, `ChargeForUse`) calls the native function, so Blueprint callers reach the native hooks.
+
+Added in 0.2.0:
+- `AFGWeapon::CycleDesiredAmmunitionType` (the ammo-switch key) counts the owner inventory itself with `GetNumItems`, not through `GetSpareAmmunition`, so it has its own hook. `Server_CycleDesiredAmmunitionType_Implementation` calls it directly.
+- `UTextBlock::SetText` is hooked on game clients for the `inventory + depot` HUD counters. It changes only the equipment HUD's count labels.
+- On a client, `Client_ItemAmountUpdatedInCentralStorage` can arrive before `mStoredItems` replicates, so a count read inside `mOnCentralStorageItemAmountUpdatedDelegate` can still be the old one.
+- While a player drives, `APawn::UnPossessed` has cleared the character's own player state. `AFGCharacterPlayer::GetControllingPlayerState` also looks at the driven vehicle.
+- `AFGEquipment::UnEquip` clears the instigator, so equipment that is put away counts as not carried by anyone and never uses the depot.

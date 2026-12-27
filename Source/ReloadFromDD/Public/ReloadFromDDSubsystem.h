@@ -4,16 +4,29 @@
 #include "Subsystem/ModSubsystem.h"
 #include "ReloadFromDDSubsystem.generated.h"
 
-class AFGCentralStorageSubsystem;
-class UConfigPropertySection;
-class UFGItemDescriptor;
+class APlayerState;
+
+/** One player's switches, as that player's game sent them to the server. */
+USTRUCT()
+struct FReloadFromDDPlayerSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	TObjectPtr<APlayerState> Player = nullptr;
+
+	/** One bit per RFDD::ECategory. */
+	UPROPERTY()
+	uint8 Mask = 0;
+};
 
 /**
- * Decides which consumable categories draw from the Dimensional Depot in this world.
+ * Holds every player's switches in this world. Settings are per player: each player's own Mod Options decide what
+ * that player's equipment takes from the depot (UReloadFromDDLocal applies them to the local player at once).
  *
- * The server (or single player / listen host) reads its own Mod Options and replicates the result, so every client
- * redirects exactly what the server does; a client's own Mod Options are ignored. It also refreshes equipped jetpacks
- * when depot stock or the settings change, because the game only re-checks fuel availability on inventory changes.
+ * The server keeps the switches each player's game sent and replicates them, so every machine can also predict the
+ * other players' equipment. A client receives this actor late on a big save; that only delays the prediction of
+ * other players, never the client's own settings.
  */
 UCLASS()
 class RELOADFROMDD_API AReloadFromDDSubsystem : public AModSubsystem
@@ -26,13 +39,10 @@ public:
 	/** Returns the subsystem in this world, or null (main menu, or on a client before replication). */
 	static AReloadFromDDSubsystem* Get(UWorld* World);
 
-	/** Returns this mod's live configuration root section, or null if the configuration is not registered. */
-	static UConfigPropertySection* GetConfigRootSection(const UWorld* World);
+	/** Server only: records one player's switches. */
+	void ServerSetPlayerSettings(APlayerState* Player, uint8 Mask);
 
-	/** Sets one switch on this machine (host or server only), saves it, and lets the change handler apply it. */
-	static bool SetConfigValue(const UWorld* World, const FString& Key, const FString& ValueText, FString& OutMessage);
-
-	/** Writes the configured and effective settings to the output device and the log. */
+	/** Writes this machine's and every known player's settings to the output device and the log. */
 	void DescribeStatus(FOutputDevice& Ar) const;
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -43,39 +53,16 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
-	/** Reads this machine's switches; a missing key counts as on. */
-	uint8 ReadConfigMask() const;
-	void ApplyServer(const TCHAR* Reason);
-	void ApplyLocally(uint8 Mask, const TCHAR* Reason);
-	void BindConfig();
-	void UnbindConfig();
-	void TryBindDepot();
-	void UnbindDepot();
-	void OnDebounceElapsed();
+	/** Copies PlayerSettings into the hooks' lookup table. */
+	void RebuildLookup();
+	/** Server: forgets players who have left. */
+	void PruneLeftPlayers();
 
 	UFUNCTION()
-	void OnConfigValueChanged();
+	void OnRep_PlayerSettings();
 
-	UFUNCTION()
-	void OnRep_EnabledMask();
+	UPROPERTY(ReplicatedUsing = OnRep_PlayerSettings)
+	TArray<FReloadFromDDPlayerSettings> PlayerSettings;
 
-	UFUNCTION()
-	void OnDepotItemAmountUpdated(TSubclassOf<UFGItemDescriptor> ItemClass, int32 NewAmount);
-
-	/** One bit per RFDD::ECategory, as decided by the server. 0 if the server's hooks are inactive. */
-	UPROPERTY(ReplicatedUsing = OnRep_EnabledMask)
-	uint8 EnabledMask = 0;
-
-	/** True once the server has applied its settings, so clients can tell "all off" from "not replicated yet". */
-	UPROPERTY(ReplicatedUsing = OnRep_EnabledMask)
-	bool bServerApplied = false;
-
-	TWeakObjectPtr<UConfigPropertySection> BoundConfigSection;
-	TWeakObjectPtr<AFGCentralStorageSubsystem> BoundDepot;
-
-	FTimerHandle DebounceTimer;
-	FTimerHandle DepotBindTimer;
-
-	/** Mask this machine last applied, to skip refreshes when nothing changed. */
-	int32 LastAppliedMask = -1;
+	FTimerHandle PruneTimer;
 };

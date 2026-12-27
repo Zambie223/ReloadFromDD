@@ -1,5 +1,6 @@
 #include "ReloadFromDDHooks.h"
 
+#include "ReloadFromDDHudSplit.h"
 #include "ReloadFromDDLog.h"
 
 #include "Engine/World.h"
@@ -21,10 +22,12 @@
 #include "Interfaces/IPluginManager.h"
 #include "Patching/NativeHookManager.h"
 #include "Resources/FGConsumableDescriptor.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/UObjectIterator.h"
 
 #if RELOADFROMDD_DEV_COMMANDS
 #include "HAL/PlatformStackWalk.h"
+#include "TimerManager.h"
 #endif
 
 #include <atomic>
@@ -33,7 +36,10 @@ namespace RFDD
 {
 	namespace
 	{
-		std::atomic<uint8> GEnabledMask{0};
+		/** This machine's own player's switches. */
+		std::atomic<uint8> GLocalMask{0};
+		/** Other players' switches, keyed by player state. Game thread only. */
+		TMap<TWeakObjectPtr<const APlayerState>, uint8> GPlayerMasks;
 		EHookState GHookState = EHookState::NotStarted;
 
 		enum class EMatch : uint8
@@ -146,7 +152,7 @@ namespace RFDD
 		/** Fills the parts of a scope common to every category. False if this equipment should not be redirected now. */
 		bool BeginScope(FScope& Out, const AFGEquipment* Equipment, const ECategory Category)
 		{
-			if (!Equipment || !IsEnabled(Category))
+			if (!Equipment || GHookState != EHookState::Installed)
 			{
 				return false;
 			}
@@ -154,6 +160,10 @@ namespace RFDD
 			if (!Character)
 			{
 				return false; // not carried by a player (e.g. another mod's turret)
+			}
+			if (!IsEnabledFor(Character, Category))
+			{
+				return false;
 			}
 			UWorld* World = Equipment->GetWorld();
 			AFGCentralStorageSubsystem* Depot = World ? AFGCentralStorageSubsystem::Get(World) : nullptr;
@@ -165,7 +175,8 @@ namespace RFDD
 			Out.Category = Category;
 			Out.Inventory = Inventory;
 			Out.Depot = Depot;
-			const AFGPlayerState* PlayerState = Character->GetPlayerState<AFGPlayerState>();
+			// The controlling player state: a driver's own is cleared while the vehicle holds it (APawn::UnPossessed).
+			const AFGPlayerState* PlayerState = Character->GetControllingPlayerState();
 			// Without a player state (only briefly, while a pawn is being set up) behave like the inventory-first setting.
 			Out.bInventoryFirst = PlayerState ? PlayerState->GetTakeFromInventoryBeforeCentralStorage() : true;
 			Out.bAuthority = Equipment->HasAuthority();
@@ -432,7 +443,7 @@ namespace RFDD
 				return;
 			}
 			int32& Result = *static_cast<int32*>(RESULT_PARAM);
-			if (!IsEnabled(Category))
+			if (!IsEnabledFor(Character, Category))
 			{
 				RFDD_NOTE_HUD(Stack.PreviousFrame->Object, ItemClass, Result, 0, false);
 				return;
@@ -444,19 +455,78 @@ namespace RFDD
 		}
 	}
 
-	void SetEnabledMask(const uint8 Mask)
+	void SetLocalMask(const uint8 Mask)
 	{
-		GEnabledMask.store(Mask & AllCategoriesMask, std::memory_order_relaxed);
+		GLocalMask.store(Mask & AllCategoriesMask, std::memory_order_relaxed);
 	}
 
-	uint8 GetEnabledMask()
+	uint8 GetLocalMask()
 	{
-		return GEnabledMask.load(std::memory_order_relaxed);
+		return GLocalMask.load(std::memory_order_relaxed);
 	}
 
-	bool IsEnabled(const ECategory Category)
+	void SetPlayerMask(const APlayerState* Player, const uint8 Mask)
 	{
-		return GHookState == EHookState::Installed && (GetEnabledMask() & CategoryBit(Category)) != 0;
+		check(IsInGameThread());
+		if (Player)
+		{
+			GPlayerMasks.Add(Player, Mask & AllCategoriesMask);
+		}
+	}
+
+	void RemovePlayerMask(const APlayerState* Player)
+	{
+		check(IsInGameThread());
+		GPlayerMasks.Remove(Player);
+	}
+
+	void ResetPlayerMasks()
+	{
+		check(IsInGameThread());
+		GPlayerMasks.Reset();
+	}
+
+	uint8 GetMaskFor(const AFGCharacterPlayer* Character)
+	{
+		if (GHookState != EHookState::Installed || !Character)
+		{
+			return 0;
+		}
+		// The machine's own player: this machine's Mod Options, available from the first frame (no waiting for the server).
+		if (Character->IsLocallyControlled())
+		{
+			return GetLocalMask();
+		}
+		if (!IsInGameThread())
+		{
+			return 0;
+		}
+		// Not GetPlayerState(): while a player drives, the character's own is cleared and the vehicle holds it.
+		const APlayerState* Player = Character->GetControllingPlayerState();
+		const uint8* Found = Player ? GPlayerMasks.Find(Player) : nullptr;
+		return Found ? *Found : 0;
+	}
+
+	bool IsEnabledFor(const AFGCharacterPlayer* Character, const ECategory Category)
+	{
+		return (GetMaskFor(Character) & CategoryBit(Category)) != 0;
+	}
+
+	bool IsEnabledForAnyone(const ECategory Category)
+	{
+		if (GHookState != EHookState::Installed)
+		{
+			return false;
+		}
+		uint8 Any = GetLocalMask();
+		if (IsInGameThread())
+		{
+			for (const TPair<TWeakObjectPtr<const APlayerState>, uint8>& Pair : GPlayerMasks)
+			{
+				Any |= Pair.Value;
+			}
+		}
+		return (Any & CategoryBit(Category)) != 0;
 	}
 
 	EHookState GetHookState()
@@ -511,13 +581,18 @@ void FReloadFromDDHooks::Install()
 	{
 		UE_LOG(LogReloadFromDD, Warning, TEXT("UFGInventoryComponent::GetNumItems not found; HUD counters will not include the depot"));
 	}
+	HudSplit::Install();
 	GHookState = EHookState::Installed;
 	UE_LOG(LogReloadFromDD, Log, TEXT("Hooks installed"));
 }
 
 void FReloadFromDDHooks::Uninstall()
 {
-	SetEnabledMask(0);
+	SetLocalMask(0);
+	if (IsInGameThread())
+	{
+		ResetPlayerMasks();
+	}
 	if (GHookState == EHookState::Installed)
 	{
 		GHookState = EHookState::NotStarted;
@@ -687,7 +762,39 @@ void FReloadFromDDHooks::InstallEquipmentHooks()
 		Call(Self, AmmoClass);
 	});
 
+	// CanReload's own count goes through GetSpareAmmunition (above). This scope is for mods that replace the reload
+	// check with their own C++: Better Guns' CanReload handler counts the owner inventory with GetNumItems, outside
+	// that scope. Our hooks are installed after theirs (see StartupModule), so this handler runs first and its
+	// scope covers theirs. Its ActualReload replacement (FinishReload: GetNumItems, then Remove) is covered by the
+	// ActualReload scope below in the same way.
+	SUBSCRIBE_METHOD(AFGWeapon::CanReload, [](auto& Call, const AFGWeapon* Self)
+	{
+		FScope Scope;
+		if (!BeginScope(Scope, Self, ECategory::Ammo))
+		{
+			return;
+		}
+		Scope.Match = EMatch::AnyAmmo;
+		FPushScope Push(Scope);
+		Call(Self);
+	});
+
 	SUBSCRIBE_METHOD(AFGWeapon::ActualReload, [](auto& Call, AFGWeapon* Self)
+	{
+		FScope Scope;
+		if (!BeginScope(Scope, Self, ECategory::Ammo))
+		{
+			return;
+		}
+		Scope.Match = EMatch::AnyAmmo;
+		FPushScope Push(Scope);
+		Call(Self);
+	});
+
+	// The ammo-switch key: CycleDesiredAmmunitionType offers only ammo types with GetNumItems > 0 in the owner's
+	// inventory (it doesn't go through GetSpareAmmunition), so without a scope a type held only in the depot is skipped.
+	// Server_CycleDesiredAmmunitionType_Implementation jumps straight into it, so this covers client and server.
+	SUBSCRIBE_METHOD(AFGWeapon::CycleDesiredAmmunitionType, [](auto& Call, AFGWeapon* Self)
 	{
 		FScope Scope;
 		if (!BeginScope(Scope, Self, ECategory::Ammo))
@@ -868,13 +975,137 @@ void FReloadFromDDHooks::RefreshJetpacks(UWorld* World, const UClass* OnlyItem)
 void FReloadFromDDHooks::DescribeStatus(TArray<FString>& OutLines)
 {
 	OutLines.Add(FString::Printf(TEXT("  Hooks: %s"), DescribeHookState()));
-	FString Categories;
-	for (uint8 Index = 0; Index < static_cast<uint8>(ECategory::Count); ++Index)
+}
+
+void FReloadFromDDHooks::GetWatchedStock(const AFGCharacterPlayer* Character, TArray<FStockLine>& OutLines)
+{
+	if (!Character || GHookState != EHookState::Installed)
 	{
-		const ECategory Category = static_cast<ECategory>(Index);
-		Categories += FString::Printf(TEXT(" %s=%s"), CategoryKey(Category), (GetEnabledMask() & CategoryBit(Category)) ? TEXT("on") : TEXT("off"));
+		return;
 	}
-	OutLines.Add(FString::Printf(TEXT("  In effect:%s"), *Categories));
+	const uint8 Mask = GetMaskFor(Character);
+	if (Mask == 0)
+	{
+		return;
+	}
+	UFGInventoryComponent* Inventory = Character->GetInventory();
+	AFGCentralStorageSubsystem* Depot = AFGCentralStorageSubsystem::Get(Character->GetWorld());
+	if (!Inventory || !Depot)
+	{
+		return; // without the depot on this machine yet, totals would read low
+	}
+	const auto Total = [&](const UClass* Item)
+	{
+		return PlainInventoryCount(Inventory, Item) + FMath::Max(0, Depot->GetNumItemsFromCentralStorage(const_cast<UClass*>(Item)));
+	};
+	const auto Add = [&](const UClass* Item, const ECategory Category, const int32 Extra, const int32 Threshold)
+	{
+		if (!Item || (Mask & CategoryBit(Category)) == 0 || OutLines.ContainsByPredicate([Item](const FStockLine& Line) { return Line.Item == Item; }))
+		{
+			return;
+		}
+		FStockLine& Line = OutLines.AddDefaulted_GetRef();
+		Line.Item = Item;
+		Line.Category = Category;
+		Line.Total = Total(Item) + Extra;
+		Line.Threshold = FMath::Max(1, Threshold);
+	};
+
+	for (const AFGEquipment* Equipment : Character->GetActiveEquipments())
+	{
+		if (!IsValid(Equipment))
+		{
+			continue;
+		}
+		if (const AFGWeapon* Weapon = Cast<AFGWeapon>(Equipment))
+		{
+			// The type the next reload uses: the one picked with the ammo-switch key, else the loaded one.
+			const TSubclassOf<UFGAmmoType> Ammo = Weapon->mDesiredAmmoClass ? Weapon->mDesiredAmmoClass : Weapon->mCurrentAmmunitionClass;
+			int32 Magazine = Ammo ? Ammo.GetDefaultObject()->GetMagazineSize() : 1;
+			// Modded weapons can load more than the ammo type's magazine size (Better Guns' ARM-A1 loads 50 standard cartridges,
+			// whose type says 15), so "one magazine" is the larger of that size and the most this weapon class was seen holding
+			// of this ammo. Vanilla weapons never hold more than the size, so nothing changes for them.
+			static TMap<TPair<FObjectKey, FObjectKey>, int32> MostLoaded;
+			if (Ammo)
+			{
+				int32& Seen = MostLoaded.FindOrAdd({FObjectKey(Weapon->GetClass()), FObjectKey(Ammo.Get())});
+				if (Weapon->mCurrentAmmunitionClass == Ammo)
+				{
+					Seen = FMath::Max(Seen, Weapon->GetCurrentAmmo());
+				}
+				Magazine = FMath::Max(Magazine, Seen);
+			}
+			Add(Ammo.Get(), ECategory::Ammo, 0, Magazine);
+		}
+		else if (const AFGJetPack* Jetpack = Cast<AFGJetPack>(Equipment))
+		{
+			const int32 Index = Jetpack->mCurrentFuelType;
+			const UFGJetPackFuelParameters* Parameters = Jetpack->mAllowedFuelTypes.IsValidIndex(Index) ? Jetpack->mAllowedFuelTypes[Index].Get() : nullptr;
+			Add(Parameters ? Parameters->mFuelTypeDesc.Get() : nullptr, ECategory::JetpackFuel, 0, LowStockFuelItems);
+		}
+		else if (const AFGChainsaw* Chainsaw = Cast<AFGChainsaw>(Equipment))
+		{
+			Add(Chainsaw->mFuelClass.Get(), ECategory::ChainsawFuel, 0, LowStockFuelItems);
+		}
+		else if (const AFGConsumableEquipment* Consumable = Cast<AFGConsumableEquipment>(Equipment))
+		{
+			TSubclassOf<UFGConsumableDescriptor> Item;
+			int32 NumInHand = 0;
+			Consumable->GetConsumeable(Item, NumInHand);
+			// The hand slot is its own inventory, so its stack is added to the main inventory's count.
+			Add(Item.Get(), ECategory::Healing, FMath::Max(0, NumInHand), LowStockHealingItems);
+		}
+		else if (CostCategory(Equipment) == ECategory::Filters)
+		{
+			for (const FItemAmount& Cost : Equipment->GetCostToUse())
+			{
+				Add(Cost.ItemClass.Get(), ECategory::Filters, 0, LowStockFilters);
+			}
+		}
+	}
+}
+
+bool FReloadFromDDHooks::GetHudSplit(const AFGCharacterPlayer* Character, const UClass* ItemClass, const bool bHeldItem, int32& OutInventory, int32& OutDepot)
+{
+	OutInventory = 0;
+	OutDepot = 0;
+	if (!Character || GHookState != EHookState::Installed)
+	{
+		return false;
+	}
+	int32 InHand = 0;
+	if (bHeldItem)
+	{
+		ItemClass = nullptr;
+		for (const AFGEquipment* Equipment : Character->GetActiveEquipments())
+		{
+			if (const AFGConsumableEquipment* Consumable = Cast<AFGConsumableEquipment>(Equipment))
+			{
+				TSubclassOf<UFGConsumableDescriptor> Item;
+				Consumable->GetConsumeable(Item, InHand);
+				ItemClass = Item.Get();
+				break;
+			}
+		}
+	}
+	if (!ItemClass)
+	{
+		return false;
+	}
+	const ECategory Category = bHeldItem ? ECategory::Healing : HudItemCategory(Character, ItemClass);
+	if (Category == ECategory::Count || !IsEnabledFor(Character, Category))
+	{
+		return false;
+	}
+	AFGCentralStorageSubsystem* Depot = AFGCentralStorageSubsystem::Get(Character->GetWorld());
+	const UFGInventoryComponent* Inventory = Character->GetInventory();
+	if (!Depot || !Inventory)
+	{
+		return false;
+	}
+	OutInventory = bHeldItem ? FMath::Max(0, InHand) : PlainInventoryCount(Inventory, ItemClass);
+	OutDepot = FMath::Max(0, Depot->GetNumItemsFromCentralStorage(const_cast<UClass*>(ItemClass)));
+	return true;
 }
 
 #if RELOADFROMDD_DEV_COMMANDS
@@ -997,6 +1228,72 @@ void FReloadFromDDHooks::DevUseEquipment(AFGCharacterPlayer* Character, const FS
 	}
 	AFGEquipment* InArms = Character->GetEquipmentInSlot(EEquipmentSlot::ES_ARMS);
 	AFGEquipment* OnBack = Character->GetEquipmentInSlot(EEquipmentSlot::ES_BACK);
+
+	if (Action == TEXT("stock"))
+	{
+		// What the low-stock warning sees for this character: watched items, totals and levels.
+		TArray<FStockLine> Lines;
+		GetWatchedStock(Character, Lines);
+		OutLines.Add(FString::Printf(TEXT("Watched stock (%d items):"), Lines.Num()));
+		for (const FStockLine& Line : Lines)
+		{
+			OutLines.Add(FString::Printf(TEXT("  %s [%s]: total %d, low below %d"), Line.Item ? *Line.Item->GetName() : TEXT("?"), CategoryKey(Line.Category), Line.Total, Line.Threshold));
+		}
+		return;
+	}
+
+	if (Action == TEXT("cycle"))
+	{
+		// The ammo-switch key's own function: picks the next ammo type the player has any of.
+		AFGWeapon* Weapon = Cast<AFGWeapon>(InArms);
+		if (!Weapon)
+		{
+			OutLines.Add(TEXT("No weapon in hand."));
+			return;
+		}
+		if (Weapon->HasAuthority())
+		{
+			Weapon->CycleDesiredAmmunitionType();
+		}
+		else
+		{
+			Weapon->CycleDesiredAmmunitionType(); // the client's own prediction, as the input does
+			Weapon->Server_CycleDesiredAmmunitionType();
+		}
+		FString Allowed;
+		for (const TSubclassOf<UFGAmmoType>& Ammo : Weapon->mAllowedAmmoClasses)
+		{
+			Allowed += FString::Printf(TEXT(" [%s]"), *CountsText(Character, Ammo.Get()));
+		}
+		OutLines.Add(FString::Printf(TEXT("Ammo cycled: desired %s, loaded %s; allowed:%s"),
+			Weapon->mDesiredAmmoClass ? *Weapon->mDesiredAmmoClass->GetName() : TEXT("none"),
+			Weapon->mCurrentAmmunitionClass ? *Weapon->mCurrentAmmunitionClass->GetName() : TEXT("none"), *Allowed));
+		return;
+	}
+
+	if (Action == TEXT("why"))
+	{
+		// Every input of AFGWeapon::CanReload (1.2.5.1 disassembly: owner inventory, a valid desired ammo class, the
+		// auto-reload timer not active, spare of the DESIRED class > 0), so a "can reload no" can be traced to one.
+		AFGWeapon* Weapon = Cast<AFGWeapon>(InArms);
+		if (!Weapon)
+		{
+			OutLines.Add(TEXT("No weapon in hand."));
+			return;
+		}
+		const FTimerManager& Timers = Weapon->GetWorldTimerManager();
+		const UClass* Desired = Weapon->mDesiredAmmoClass.Get();
+		OutLines.Add(FString::Printf(TEXT("%s CanReload inputs: owner inventory %s; desired %s, spare of it %d; auto-reload timer %s (%.2f s left); reload timer %s"),
+			*Weapon->GetClass()->GetName(), Weapon->GetOwnersInventoryComponent() ? TEXT("yes") : TEXT("none"),
+			Desired ? *Desired->GetName() : TEXT("none"), Desired ? Weapon->GetSpareAmmunition(Weapon->mDesiredAmmoClass) : 0,
+			Timers.IsTimerActive(Weapon->mAutoReloadTimerHandle) ? TEXT("ACTIVE") : TEXT("idle"), Timers.GetTimerRemaining(Weapon->mAutoReloadTimerHandle),
+			Timers.IsTimerActive(Weapon->mReloadHandle) ? TEXT("active") : TEXT("idle")));
+		OutLines.Add(FString::Printf(TEXT("  state %d, automatic reload %s (delay %.2f s), reload time %.2f s, magazine object %s, parent class %s"),
+			static_cast<int32>(Weapon->GetWeaponState()), Weapon->mAutomaticallyReload ? TEXT("on") : TEXT("off"), Weapon->mAutoReloadDelay,
+			Weapon->mReloadTime, Weapon->mCurrentMagazineObject ? *Weapon->mCurrentMagazineObject->GetClass()->GetName() : TEXT("none"),
+			Weapon->GetClass()->GetSuperClass() ? *Weapon->GetClass()->GetSuperClass()->GetName() : TEXT("?")));
+		return;
+	}
 
 	if (Action == TEXT("weapon") || Action == TEXT("reload") || Action == TEXT("empty"))
 	{

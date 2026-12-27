@@ -1,0 +1,55 @@
+# Listen-host half of the Better Guns multiplayer test (rfdd020.sh mpbg: Better Guns 1.0.1 is installed in the shared
+# GameCopy, so host and client both have it). The host sets up the CLIENT's character (RFDD.DevPlayer 1); mp_client_bg.txt
+# reloads on the client in 30-second slots. T0 is the client script's t=0, as in mp_host.txt: the host waits for the
+# client's settings, then for its sync signal (ChainsawFuel off at its t=10).
+# Better Guns runs its own reload (UBetterGunsRuntime::FinishReload) with its own magazine sizes (ARM-A1 50, SM-237 10,
+# both on standard rifle cartridges, whose type says 15); in single player both reload from the depot (2026-11-29).
+# Host: -ExecCmds="RFDD.ScriptOnLoad <this file>,open Persistent_Level?loadgame=<save>?listen"
+wait 5
+waitplayers 2 600
+RFDD.DevPlayer 1
+waitenabled ChainsawFuel on 300
+waitenabled ChainsawFuel off 120
+log BGMP T0+10 (the client's sync signal arrived)
+RFDD.Status
+RFDD.InvFirst 1
+wait 20
+
+log BGMP slot 1 (T0+30): client ARM-A1, inventory 0, depot 100. Client reloads at its t=45; expect loaded 50, depot 50 on both sides
+RFDD.Equip /BetterGuns/Items/Desc_ARM_A1 arms
+RFDD.Inv Desc_CartridgeStandard clear
+RFDD.Depot Desc_CartridgeStandard -100000
+RFDD.Depot Desc_CartridgeStandard 100
+RFDD.Use empty
+wait 25
+RFDD.Use weapon
+expect Equip_ARM_A1_C: loaded 50 / 15
+expect Desc_CartridgeStandard_C: inventory 0, depot 50
+wait 5
+
+log BGMP slot 2 (T0+60): client SM-237, inventory 0, depot 100. Client reloads at its t=70; expect loaded 10, depot 90 on both sides
+RFDD.Equip /BetterGuns/Items/Desc_SM_237 arms
+RFDD.Inv Desc_CartridgeStandard clear
+RFDD.Depot Desc_CartridgeStandard -100000
+RFDD.Depot Desc_CartridgeStandard 100
+RFDD.Use empty
+wait 25
+RFDD.Use weapon
+expect Equip_SM_237_C: loaded 10 / 15
+expect Desc_CartridgeStandard_C: inventory 0, depot 90
+wait 5
+
+log BGMP slot 3 (T0+90): client ARM-A1 again, depot 30 (less than one Better Guns magazine). Expect a partial reload of 30, depot 0
+RFDD.Equip /BetterGuns/Items/Desc_ARM_A1 arms
+RFDD.Depot Desc_CartridgeStandard -100000
+RFDD.Depot Desc_CartridgeStandard 30
+RFDD.Use empty
+wait 25
+RFDD.Use weapon
+expect Equip_ARM_A1_C: loaded 30 / 15
+expect Desc_CartridgeStandard_C: inventory 0, depot 0
+RFDD.Calls
+# The client logs CLIENT DONE at about its t=101 and quits 15 s later; the host stays up past that.
+wait 30
+log BGMP DONE
+quit

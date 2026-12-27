@@ -7,7 +7,7 @@ Output goes to Saved/Logs/FactoryGame.log, not stdout.
 import unreal
 
 MOD = "ReloadFromDD"
-EXPECTED_KEYS = ["Ammo", "JetpackFuel", "ChainsawFuel", "Filters", "Healing"]
+EXPECTED_KEYS = ["Ammo", "JetpackFuel", "ChainsawFuel", "Filters", "Healing", "LowStockWarning", "DepotSplitHud"]
 
 cls = unreal.load_class(None, f"/{MOD}/ReloadFromDDConfiguration.ReloadFromDDConfiguration_C")
 if cls is None:

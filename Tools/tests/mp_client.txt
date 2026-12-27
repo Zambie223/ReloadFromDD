@@ -1,18 +1,28 @@
-# Client half of the multiplayer test (see mp_host.txt). Starts when the client's world begins, which is
-# about when the host sees two players; actions sit in the middle of each 30-second slot.
+# Client half of the multiplayer test (see mp_host.txt). Starts once this client's own character exists; that comes
+# a save-size-dependent time after the host sees two players (12-14 s on RFDDHandsOn), so at t=10 this script tells
+# the host its t by switching ChainsawFuel off for 3 s (no slot uses the chainsaw). Actions sit mid-slot.
 # Client: -userdir=<own folder> -ExecCmds="RFDD.ScriptOnLoad <this file>,open 127.0.0.1:7777"
 wait 10
 log CLIENT start
 RFDD.Status
+log CLIENT sync (t=10): ChainsawFuel off for 3 s tells the host this script's t
+RFDD.Set ChainsawFuel false
+wait 3
+RFDD.Set ChainsawFuel true
 
-wait 35
+wait 32
 log CLIENT slot 1: rifle reload (prediction: loaded 15 locally; spare should include the depot)
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 40, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 40
 RFDD.Use reload
 wait 5
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 15 / 15, spare (as the weapon sees it) 25, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 25
 wait 2
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 15 / 15, spare (as the weapon sees it) 25, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 25
+RFDD.HudText
+expect mStackSizeLbl=0<U+2009>+<U+2009>25
 
 wait 18
 log CLIENT slot 2: eat twice (hand 2 -> 1, then 1 stays and the depot pays)
@@ -21,27 +31,60 @@ wait 3
 RFDD.Use eat
 wait 3
 RFDD.Count Desc_Berry
+expect Desc_Berry_C: inventory 0, depot 9
+RFDD.HudText
+expect mAmountText=1<U+2009>+<U+2009>9
 
 wait 19
 log CLIENT slot 3: gas mask charge from the client (ChargeForUse runs locally and on the server)
 RFDD.Use charge head
+expect Equip_GasMask_C: can afford yes
 wait 3
 RFDD.Count Desc_Filter
+expect Desc_Filter_C: inventory 0, depot 9
 
 wait 22
 log CLIENT slot 4: jetpack availability and HUD count from the client's view
+# The host equips the jetpack at its slot-4 start, which is this line's time now that the scripts sync; read 5 s
+# later (before the host's drain at +15), then at +27 (after the drain and the refuel from the depot; the host's own reading is at +25).
+wait 5
 RFDD.Use jetpack
-wait 15
+expect HUD count 815, available: Desc_Biofuel_C Desc_Fuel_C; Desc_Biofuel_C: inventory 0, depot 815
+RFDD.HudText
+expect mStackSizeLbl=0<U+2009>+<U+2009>815
+wait 22
 RFDD.Use jetpack
+expect HUD count 814, available: Desc_Biofuel_C Desc_Fuel_C; Desc_Biofuel_C: inventory 0, depot 814
 
-wait 15
-log CLIENT slot 5: host switched Ammo off; expect spare 0 here too
+wait 18
+log CLIENT slot 5 (t=165): the host switched ITS OWN Ammo off; expect spare 30 here (this player's Ammo is on)
 RFDD.Status
 RFDD.Use weapon
-wait 30
-log CLIENT after Ammo back on: expect spare 30
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 30, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 30
+
+wait 20
+log CLIENT slot 6 (t=185): this player turns its own Ammo off; expect spare 0
+RFDD.Set Ammo false
+wait 5
 RFDD.Status
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 0, can reload no; Desc_CartridgeStandard_C: inventory 0, depot 30
+wait 25
+log CLIENT slot 6 (t=215): this player turns Ammo back on; expect spare 30
+RFDD.Set Ammo true
+wait 5
+RFDD.Status
+RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 30, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 30
+wait 16
+log CLIENT slot 7 (t=236): the host has put this player in a vehicle and changed the depot's biofuel; expect the jetpack still on biofuel (from the depot)
+RFDD.Use jetpack
+expect available: Desc_Biofuel_C Desc_Fuel_C; Desc_Biofuel_C: inventory 0, depot 813
+RFDD.Use weapon
+wait 20
+log CLIENT slot 7 (t=256): out of the vehicle; expect the rifle to see 7 in the inventory + 30 in the depot again
+RFDD.Use weapon
+expect spare (as the weapon sees it) 37, can reload yes; Desc_CartridgeStandard_C: inventory 7, depot 30
 log CLIENT DONE
-wait 10
+wait 15
 quit

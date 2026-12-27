@@ -1,22 +1,36 @@
 # Client half of ds_test.sh: logs the client's view while the server drives the equipment. Quits by itself.
+# ds_test.sh waits for this script's view markers before it changes the equipment, and for the server to see each
+# switch change, so only the gaps here set the pace (the server needs about 35 s per view; API calls are slow).
 wait 20
-log DSCLIENT start
+log DSCLIENT start: expect "Server has this player's settings: yes"; "Depot bound" shows whether the depot has arrived
 RFDD.Status
 wait 45
 log DSCLIENT rifle view (server reloaded): expect loaded 15, spare 25, depot 25
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 15 / 15, spare (as the weapon sees it) 25, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 25
 RFDD.HudText
-wait 40
-log DSCLIENT jetpack view: expect depot fuel types available, HUD count from the depot
+expect mStackSizeLbl=0<U+2009>+<U+2009>25
+wait 55
+log DSCLIENT jetpack view: expect depot fuel types available, HUD count from the depot; HUD split 0 + 814
 RFDD.Use jetpack
+expect HUD count 814, available: Desc_Biofuel_C; Desc_Biofuel_C: inventory 0, depot 814
 RFDD.HudText
+expect mStackSizeLbl=0<U+2009>+<U+2009>814
 wait 25
-log DSCLIENT server switch view: expect Ammo=off around now
+log DSCLIENT t=145: this player turns its own Ammo off (the server must stop taking ammo from the depot for this player)
+RFDD.Set Ammo false
 RFDD.Status
+wait 45
+log DSCLIENT t=190: this player turns Ammo back on
+RFDD.Set Ammo true
+RFDD.Status
+wait 45
+log DSCLIENT t=235: after the server's reload: expect loaded 15, spare 25 including the depot
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 15 / 15, spare (as the weapon sees it) 25, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 25
 RFDD.HudText
-wait 30
+expect mStackSizeLbl=0<U+2009>+<U+2009>25
 RFDD.Status
-RFDD.HudText
 log DSCLIENT DONE
+wait 10
 quit

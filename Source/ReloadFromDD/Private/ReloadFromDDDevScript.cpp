@@ -5,10 +5,13 @@
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "FGCharacterPlayer.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/OutputDeviceRedirector.h"
+#include "ReloadFromDDConstants.h"
+#include "ReloadFromDDHooks.h"
 #include "ReloadFromDDLog.h"
 
 namespace RFDD::DevScript
@@ -24,8 +27,29 @@ namespace RFDD::DevScript
 			TWeakObjectPtr<UWorld> World;
 			FTSTicker::FDelegateHandle Ticker;
 			FString PendingFile; // armed by RFDD.ScriptOnLoad
+			FString LastCommand;
+			FString LastOutput; // what the last console command printed, for "expect"
 		};
 		FState GState;
+
+		/** Passes a command's output on to the log and keeps a copy of it. */
+		struct FTeeOutput : public FOutputDevice
+		{
+			FOutputDevice& Inner;
+			FString Captured;
+
+			explicit FTeeOutput(FOutputDevice& InInner)
+				: Inner(InInner)
+			{
+			}
+
+			virtual void Serialize(const TCHAR* Text, ELogVerbosity::Type Verbosity, const FName& Category) override
+			{
+				Captured += Text;
+				Captured += TEXT("\n");
+				Inner.Serialize(Text, Verbosity, Category);
+			}
+		};
 
 		void Stop(const TCHAR* Why)
 		{
@@ -47,9 +71,11 @@ namespace RFDD::DevScript
 				Stop(TEXT("world ended"));
 				return false;
 			}
-			const double Now = FPlatformTime::Seconds();
+			double Now = FPlatformTime::Seconds();
 			while (GState.Next < GState.Lines.Num() && Now >= GState.ResumeAt)
 			{
+				// Read per line: a slow command (the first dev stack trace stalls 4-11 s) must not shorten the wait after it.
+				Now = FPlatformTime::Seconds();
 				const FString Line = GState.Lines[GState.Next++].TrimStartAndEnd();
 				if (Line.IsEmpty() || Line.StartsWith(TEXT("#")))
 				{
@@ -93,13 +119,88 @@ namespace RFDD::DevScript
 					GState.WaitStarted = 0.0;
 					continue;
 				}
+				if (Line.StartsWith(TEXT("waitenabled "), ESearchCase::IgnoreCase))
+				{
+					// waitenabled <Category> <on|off> [timeout seconds]: holds until this machine sees that switch in that
+					// state for the RFDD.DevPlayer character (another machine's switch arrives by replication), so a
+					// multiplayer script syncs on the state it tests instead of on the other machine's clock.
+					TArray<FString> Parts;
+					Line.ParseIntoArrayWS(Parts);
+					int32 Category = INDEX_NONE;
+					for (int32 Index = 0; Parts.Num() > 1 && Index < static_cast<int32>(ECategory::Count); ++Index)
+					{
+						if (Parts[1].Equals(CategoryKeys[Index], ESearchCase::IgnoreCase))
+						{
+							Category = Index;
+						}
+					}
+					if (Parts.Num() < 3 || Category == INDEX_NONE)
+					{
+						UE_LOG(LogReloadFromDD, Warning, TEXT("[script] bad line: %s"), *Line);
+						continue;
+					}
+					const bool bWantOn = Parts[2].Equals(TEXT("on"), ESearchCase::IgnoreCase);
+					const double Timeout = Parts.Num() > 3 ? FCString::Atod(*Parts[3]) : 120.0;
+					const IConsoleVariable* DevPlayer = IConsoleManager::Get().FindConsoleVariable(TEXT("RFDD.DevPlayer"));
+					const int32 Wanted = World->GetNetMode() == NM_Client || !DevPlayer ? 0 : FMath::Max(0, DevPlayer->GetInt());
+					const AFGCharacterPlayer* Character = nullptr;
+					int32 Found = 0;
+					for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It && !Character; ++It)
+					{
+						const AFGCharacterPlayer* Candidate = Cast<AFGCharacterPlayer>(It->Get() ? It->Get()->GetPawn() : nullptr);
+						if (Candidate && Found++ == Wanted)
+						{
+							Character = Candidate;
+						}
+					}
+					const bool bIsOn = Character && IsEnabledFor(Character, static_cast<ECategory>(Category));
+					if (!Character || bIsOn != bWantOn)
+					{
+						if (GState.WaitStarted == 0.0)
+						{
+							GState.WaitStarted = Now;
+						}
+						if (Now - GState.WaitStarted < Timeout)
+						{
+							--GState.Next; // retry this line next tick
+							GState.ResumeAt = Now + 0.5;
+							break;
+						}
+						UE_LOG(LogReloadFromDD, Warning, TEXT("[script] waitenabled %s %s timed out (player %d %s)"), CategoryKeys[Category],
+							bWantOn ? TEXT("on") : TEXT("off"), Wanted, Character ? (bIsOn ? TEXT("on") : TEXT("off")) : TEXT("not found"));
+					}
+					else
+					{
+						UE_LOG(LogReloadFromDD, Log, TEXT("[script] player %d has %s %s after %.1f s"), Wanted, CategoryKeys[Category],
+							bWantOn ? TEXT("on") : TEXT("off"), GState.WaitStarted == 0.0 ? 0.0 : Now - GState.WaitStarted);
+					}
+					GState.WaitStarted = 0.0;
+					continue;
+				}
+				if (Line.StartsWith(TEXT("expect "), ESearchCase::IgnoreCase))
+				{
+					// The last command's output must contain this text (case-sensitive), or the script logs a warning.
+					const FString Wanted = Line.Mid(7).TrimStartAndEnd();
+					if (GState.LastOutput.Contains(Wanted, ESearchCase::CaseSensitive))
+					{
+						UE_LOG(LogReloadFromDD, Log, TEXT("[script] expect ok: %s"), *Wanted);
+					}
+					else
+					{
+						UE_LOG(LogReloadFromDD, Warning, TEXT("[script] expect failed: \"%s\" is not in the output of \"%s\""), *Wanted, *GState.LastCommand);
+					}
+					continue;
+				}
 				if (Line.StartsWith(TEXT("log "), ESearchCase::IgnoreCase))
 				{
 					UE_LOG(LogReloadFromDD, Log, TEXT("[script] ==== %s"), *Line.Mid(4));
 					continue;
 				}
 				UE_LOG(LogReloadFromDD, Log, TEXT("[script] > %s"), *Line);
-				GEngine->Exec(World, *Line, *GLog);
+				FTeeOutput Output(*GLog);
+				GEngine->Exec(World, *Line, Output);
+				GState.LastCommand = Line;
+				GState.LastOutput = MoveTemp(Output.Captured);
 				if (!GState.World.IsValid())
 				{
 					break; // the command ended the world (e.g. quit)

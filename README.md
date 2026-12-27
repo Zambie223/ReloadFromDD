@@ -7,13 +7,13 @@ Your equipment takes its consumables straight from the **Dimensional Depot**:
 - **Gas mask filters** and **hazmat suit filters**, when a new filter is needed
 - **Healing items** (berries, nuts, mushrooms, inhalers) used from your hand
 
-Nothing has to be in your inventory. Counts that the game shows for these items, such as spare ammo and the jetpack's fuel count, include what's in the depot.
+Nothing has to be in your inventory. The equipment counters on the HUD show both parts, for example `5 + 40` (5 in your inventory, 40 in the depot), and a notice warns you when your ammo, fuel, filters or healing items run low.
 
 ## Installation
 
-You need Satisfactory 1.2 (build 517554 or newer) with Satisfactory Mod Loader (SML) 3.12 or newer installed.
+You need Satisfactory 1.2.5.1 (build 520140 or newer) with Satisfactory Mod Loader (SML) 3.12.1 or newer installed.
 
-The mod isn't on the Satisfactory Mod Repository yet, so Satisfactory Mod Manager can't install it. Install a release from this repository by hand:
+The easiest way is [Satisfactory Mod Manager](https://smm.ficsit.app/): search for **Reload From DD**. It installs the version published on ficsit.app, which can be older than the newest release here. To install a release from this repository by hand instead:
 
 1. From the Releases page, download the zip for where it will run:
    - `ReloadFromDD-Windows.zip` for your game
@@ -32,7 +32,7 @@ The mod follows the game's own setting, **"Take from inventory before Dimensiona
 
 ## Settings
 
-Open **Mods → Reload From DD** from the main menu or the pause menu. Each kind can be switched off; all are on by default. Changes apply immediately.
+Open **Mods → Reload From DD** from the main menu or the pause menu. Every switch is on by default, and changes apply immediately. The switches are personal: in multiplayer, each player's own settings apply to them.
 
 | Setting | What it covers |
 |---|---|
@@ -41,44 +41,43 @@ Open **Mods → Reload From DD** from the main menu or the pause menu. Each kind
 | Chainsaw fuel | Solid biofuel for the chainsaw |
 | Gas mask and hazmat filters | Gas mask filters and iodine-infused filters |
 | Healing items | Berries, nuts, mushrooms and medicinal inhalers |
+| Low-stock warning | A notice when what your equipment uses runs low, and again when it runs out (see below) |
+| Show inventory + depot on the HUD | The equipment counters show `inventory + depot` instead of one total |
 
 A switched-off kind behaves exactly like the base game.
+
+### Low-stock warning
+
+The warning counts your inventory and the depot together, for the equipment you're using:
+
+| Equipment | Warns below |
+|---|---|
+| Weapon in your hand | one magazine of the ammo it reloads next |
+| Jetpack, chainsaw | 10 fuel items |
+| Gas mask, hazmat suit | 2 filters |
+| Healing item in your hand | 5 items |
+
+It shows the game's own centre-screen notice, for example "Low on Rifle Ammo: 10 left (inventory and Dimensional Depot)", and "Out of ..." at zero. It warns again after you restock and run low once more. Equipping an item or switching its kind back on while it's still low also warns again.
 
 ## Multiplayer
 
 - **Install the mod on the server or host and on every player's game.** Players without it can't join.
-- **The host's switches are used, or the server's on a dedicated server.** Changing Mod Options as a joined player does nothing while you are connected.
+- **Every player uses their own switches,** host included. A joined player can turn on a kind the host has off, and the other way round. Your switches apply from the moment you join.
 - **All players share one depot,** as in the base game.
 
 ### Dedicated servers
 
-Dedicated servers have no menu. Use either of these:
+A dedicated server has no switches of its own: each player's settings decide for them. `ReloadFromDD.cfg` on a server is no longer used (it was in 0.1.x).
 
-- **Edit the config file.** It is `FactoryGame/Configs/ReloadFromDD.cfg` in the server's install folder, and it is created on first start. Set a switch to `false` to turn that kind off, then restart the server:
-  ```json
-  {
-      "Ammo": true,
-      "JetpackFuel": true,
-      "ChainsawFuel": true,
-      "Filters": true,
-      "Healing": true,
-      "SML_ModVersion_DoNotChange": "0.1.1"
-  }
-  ```
-- **Use the console.** Run these commands from the Server Manager console, which needs admin rights:
-
-  | Command | Effect |
-  |---|---|
-  | `RFDD.Status` | Shows which kinds are on. |
-  | `RFDD.Set Ammo false` | Changes and saves a switch (`Ammo`, `JetpackFuel`, `ChainsawFuel`, `Filters` or `Healing`). It applies within a second. |
+From the Server Manager console (admin rights), `RFDD.Status` lists the switches of every connected player. The server refuses `RFDD.Set`: players change their switches in their own Mod Options.
 
 ## Limits and notes
 
 - **Vanilla Addons:** the Vanilla Addons mod has the same feature. If it is installed, this mod stays inactive (and says so in the log), so items are never counted or taken twice. Use one or the other.
-- **Other mods:** other equipment that uses consumables is not covered. Only the base game's equipment listed above is.
+- **Other mods:** equipment from other mods is covered when it uses the base game's weapon, jetpack, chainsaw or filter code. Tested: Better Guns 1.0.1 (the ARM-A1 and SM-237 reload from the depot, in single player and for a player joined to a listen-server host; the low-stock warning counts their real magazine size) and Nobelisk Plus 1.0.5 in single player (including its Pulse Rebar).
 - **Saves:** nothing is written into your save. Removing the mod returns everything to the base game's behaviour.
 - **No depot built:** like building from the depot in the base game, the mod uses whatever the depot holds.
-- **HUD counters.** The equipment HUD's item counts (spare ammo, chainsaw and jetpack fuel, gas mask and hazmat filters) include the depot when that kind is switched on. They also update by themselves within a few seconds when only the depot changes, for example when an uploader adds ammo. In multiplayer, a client's counters include the depot once the host's settings have reached it; in testing that took 40 seconds to 2 minutes after joining a large save, and until then the counters show only the inventory.
+- **HUD counters.** The equipment HUD's item counts (spare ammo, chainsaw and jetpack fuel, gas mask and hazmat filters, healing items) include the depot when that kind is switched on, as `inventory + depot` or as one total. They also update by themselves within a few seconds when only the depot changes, for example when an uploader adds ammo. A joined player's counters include the depot once the depot itself has reached their game; in one test on a large save that took 23 seconds after joining.
 
 ## Status
 
@@ -90,6 +89,13 @@ Version 0.1.0 has been tested on Windows in single player, as a listen-server ho
 - edge cases: a full inventory, the depot emptied during a reload, less than a full magazine available, a jetpack with only a non-preferred fuel, and no fuel at all
 
 Version 0.1.1's HUD counter fix was tested in single player and with a player joined to a Windows dedicated server: the counters with depot stock only, with the depot changing on its own, and with each kind switched off.
+
+Version 0.2.0 was tested with the same scripted approach, on a late-game test save:
+- single player: every kind under both priority settings, the edge cases above, ammo switching to depot-only types, the low-stock warning for each kind (low, out, after a restock, switched off), and the HUD's `inventory + depot` counters for every slot, switched on and off
+- per-player switches: as a listen-server host with a joined player, and with a player joined to a Windows dedicated server, each side turning its own switches off and on while the other's stayed as they were; the HUD counters on both kinds of joined player
+- a player joined to a Linux dedicated server: the rifle and the jetpack using the depot, their HUD counters, and the player's own Ammo switch off and on
+- a joined player driving a vehicle while the depot's fuel changes: their switches stay in effect and the jetpack keeps its fuel type
+- Better Guns 1.0.1 in single player and as a listen-server host with a joined player; Nobelisk Plus 1.0.5 in single player
 
 It has not been tested in an internet game across several PCs; all multiplayer tests ran on one PC.
 

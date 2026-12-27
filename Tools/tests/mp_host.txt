@@ -1,13 +1,16 @@
 # Listen-host half of the multiplayer test. The host sets up the CLIENT's character (RFDD.DevPlayer 1);
-# mp_client.txt performs the actions on the client in 30-second slots that start when both players are present.
+# mp_client.txt performs the actions on the client in 30-second slots. T0 below is the client script's t=0: the host
+# waits for the client's settings to arrive, then for the client's sync signal (ChainsawFuel off at its t=10).
 # Host: -ExecCmds="RFDD.ScriptOnLoad <this file>,open Persistent_Level?loadgame=<save>?listen"
 wait 5
 waitplayers 2 600
-log MP T0 (both players present)
-RFDD.Status
 RFDD.DevPlayer 1
+waitenabled ChainsawFuel on 300
+waitenabled ChainsawFuel off 120
+log MP T0+10 (the client's sync signal arrived)
+RFDD.Status
 RFDD.InvFirst 1
-wait 30
+wait 20
 
 log MP slot 1 (T0+30): client rifle, depot 40, inventory 0. Client reloads; expect loaded 15, depot 25 on both sides
 RFDD.Equip BP_EquipmentDescriptorRifle arms
@@ -17,6 +20,7 @@ RFDD.Depot Desc_CartridgeStandard 40
 RFDD.Use empty
 wait 25
 RFDD.Use weapon
+expect Equip_Rifle_C: loaded 15 / 15, spare (as the weapon sees it) 25, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 25
 wait 5
 
 log MP slot 2 (T0+60): client berries, hand 2, depot 10. Client eats twice; expect hand 1, depot 9
@@ -25,6 +29,7 @@ RFDD.Depot Desc_Berry 10
 RFDD.Equip Desc_Berry arms 2
 wait 25
 RFDD.Count Desc_Berry
+expect Desc_Berry_C: inventory 0, depot 9
 wait 5
 
 log MP slot 3 (T0+90): client gas mask, depot 10 filters. Client charges; expect depot 9, client inventory untouched
@@ -34,6 +39,7 @@ RFDD.Depot Desc_Filter 10
 RFDD.Equip BP_EquipmentDescriptorGasmask head
 wait 25
 RFDD.Count Desc_Filter
+expect Desc_Filter_C: inventory 0, depot 9
 wait 5
 
 log MP slot 4 (T0+120): client jetpack, depot 20 packaged fuel (+ the save's biofuel). Server drains at T0+135; expect a refuel from the depot
@@ -45,18 +51,80 @@ wait 15
 RFDD.Use drain
 wait 10
 RFDD.Use jetpack
+expect HUD count 814, available: Desc_Biofuel_C Desc_Fuel_C; Desc_Biofuel_C: inventory 0, depot 814
 wait 5
 
-log MP slot 5 (T0+150): host turns Ammo off; the client must follow (spare = inventory only)
+log MP slot 5 (T0+150): host turns ITS OWN Ammo off. Expect host spare 0, client spare 30 (settings are per player)
 RFDD.DevPlayer 1
 RFDD.Equip BP_EquipmentDescriptorRifle arms
 RFDD.Inv Desc_CartridgeStandard clear
 RFDD.Depot Desc_CartridgeStandard -100000
 RFDD.Depot Desc_CartridgeStandard 30
+RFDD.DevPlayer 0
+RFDD.Equip BP_EquipmentDescriptorRifle arms
+RFDD.Inv Desc_CartridgeStandard clear
 RFDD.Set Ammo false
-wait 30
+wait 3
+log MP slot 5 host's own rifle: expect spare 0
+RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 0, can reload no; Desc_CartridgeStandard_C: inventory 0, depot 30
+RFDD.DevPlayer 1
+log MP slot 5 client's rifle on the host: expect spare 30
+RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 30, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 30
+
+# Slot 6 syncs on the state under test, not on the client's clock (the client's t lags T0 by its load time,
+# about 14 s in the 2026-11-26 run): waitenabled holds until the host sees the client's switch, or warns on timeout.
+# The host's own Ammo stays off until then, because the client's slot 5 (before its t=185) checks it from the client side.
+# Slot 5 above already showed the client at spare 30 with the host off, so the wait below cannot pass on a leaked host switch.
+log MP slot 6: the client turns its own Ammo off at its t=185. Expect the host to see Ammo=off for the client (after more than 0 s)
+RFDD.DevPlayer 1
+waitenabled Ammo off 150
+log MP slot 6: host turns its own Ammo back on; the client's switch alone decides. Expect client spare 0 on the host
 RFDD.Set Ammo true
+wait 2
+RFDD.Status
+RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 0, can reload no; Desc_CartridgeStandard_C: inventory 0, depot 30
+log MP slot 6 end: the client turns Ammo back on at its t=215. Expect the host to see it, then client spare 30
+waitenabled Ammo on 90
+RFDD.Use weapon
+expect Equip_Rifle_C: loaded 0 / 15, spare (as the weapon sees it) 30, can reload yes; Desc_CartridgeStandard_C: inventory 0, depot 30
+
+# Slot 7: while a player drives, the character's own player state is cleared (APawn::UnPossessed; the vehicle holds it).
+# The server must still use that player's switches. Before the fix it saw all off, and a depot fuel change re-picked the
+# jetpack's fuel from the inventory alone (here: packaged fuel instead of the depot's biofuel).
+# Client clock: Ammo on at t=215 (seen here at once), its last slot 6 check at t=220, so the vehicle waits until t=225.
+# In the vehicle until about t=245; the client checks its side at t=236, and its rifle after getting out at t=256.
+# The game puts the handheld away while driving. AFGEquipment::UnEquip clears its instigator, so the mod treats a put-away
+# rifle as not carried by anyone and leaves the depot out: with 7 cartridges in the inventory it reads spare 7 (it can't
+# fire or reload then anyway). After getting out: 37.
+wait 10
+log MP slot 7: the client drives an Explorer while the depot's biofuel changes. Expect its switches to stay on and the jetpack to stay on biofuel
+RFDD.DevPlayer 1
+RFDD.Inv Desc_Fuel 5
+RFDD.Inv Desc_CartridgeStandard 7
+RFDD.Use weapon
+expect spare (as the weapon sees it) 37, can reload yes; Desc_CartridgeStandard_C: inventory 7, depot 30
+RFDD.Use jetpack
+expect available: Desc_Biofuel_C Desc_Fuel_C; Desc_Biofuel_C: inventory 0, depot 814
+RFDD.Drive /Game/FactoryGame/Buildable/Vehicle/Explorer/BP_Explorer.BP_Explorer_C
+expect driving: yes, own player state: none, controlling player state: set; switches the hooks use: Ammo=on, JetpackFuel=on, ChainsawFuel=on, Filters=on, Healing=on
+wait 2
+RFDD.Depot Desc_Biofuel -1
+wait 3
+RFDD.Use jetpack
+expect available: Desc_Biofuel_C Desc_Fuel_C; Desc_Biofuel_C: inventory 0, depot 813
+RFDD.Use weapon
 wait 15
+RFDD.Drive off
+expect driving: no
+wait 5
+RFDD.Use weapon
+expect spare (as the weapon sees it) 37, can reload yes; Desc_CartridgeStandard_C: inventory 7, depot 30
+RFDD.Status
 RFDD.Calls
+# The client logs CLIENT DONE at its t=256 and quits 15 s later; the host stays up past that.
+wait 40
 log MP DONE
 quit

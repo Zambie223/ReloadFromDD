@@ -1,0 +1,116 @@
+# HUD split ("inventory + depot" on the equipment counters, switch DepotSplitHud), single player, dev build.
+# RFDD.HudText prints every equipment-slot label; the expects check the counters' texts. The driver captures the
+# window while this runs, so the waits marked "shot" hold a state long enough for a screenshot.
+wait 15
+log HUDSPLIT start
+RFDD.Status
+expect HUD split on
+RFDD.InvFirst 1
+RFDD.Inv Desc_CartridgeStandard clear
+RFDD.Inv Desc_Biofuel clear
+RFDD.Inv Desc_Fuel clear
+RFDD.Inv Desc_Filter clear
+RFDD.Inv Desc_HazmatFilter clear
+RFDD.Inv Desc_Berry clear
+RFDD.Depot Desc_CartridgeStandard -100000
+RFDD.Depot Desc_Biofuel -100000
+RFDD.Depot Desc_Fuel -100000
+RFDD.Depot Desc_Filter -100000
+RFDD.Depot Desc_HazmatFilter -100000
+RFDD.Depot Desc_Berry -100000
+RFDD.Depot Desc_CartridgeStandard 40
+RFDD.Depot Desc_Biofuel 30
+RFDD.Depot Desc_Filter 7
+RFDD.Depot Desc_HazmatFilter 9
+RFDD.Depot Desc_Berry 10
+
+log HUDSPLIT jetpack: biofuel only in the depot (30); equipping fills the empty tank with one item, so 29 remain
+RFDD.Equip BP_EquipmentDescriptorJetPack back
+wait 4
+RFDD.Use jetpack
+expect tank 1.000
+RFDD.HudText
+expect mStackSizeLbl=0<U+2009>+<U+2009>29
+
+log HUDSPLIT rifle: depot 40, inventory 0
+RFDD.Equip BP_EquipmentDescriptorRifle arms
+wait 4
+RFDD.HudText
+expect mStackSizeLbl=0<U+2009>+<U+2009>40
+RFDD.Inv Desc_CartridgeStandard 5
+wait 3
+RFDD.HudText
+expect mStackSizeLbl=5<U+2009>+<U+2009>40
+log HUDSPLIT shot: rifle 5 + 40, jetpack 0 + 29
+wait 6
+
+log HUDSPLIT switch off: one total (45), then back on
+RFDD.Set DepotSplitHud false
+wait 2
+RFDD.HudText
+expect mStackSizeLbl=45 | mAmmoCurrent
+log HUDSPLIT shot: switch off, rifle 45
+wait 5
+RFDD.Set DepotSplitHud true
+wait 2
+RFDD.HudText
+expect mStackSizeLbl=5<U+2009>+<U+2009>40
+
+log HUDSPLIT Ammo off: the counter shows the inventory only (5); back on: 5 + 42
+RFDD.Set Ammo false
+RFDD.Depot Desc_CartridgeStandard 1
+wait 3
+RFDD.HudText
+expect mStackSizeLbl=5 | mAmmoCurrent
+RFDD.Set Ammo true
+RFDD.Depot Desc_CartridgeStandard 1
+wait 3
+RFDD.HudText
+expect mStackSizeLbl=5<U+2009>+<U+2009>42
+
+log HUDSPLIT gas mask: filters only in the depot (7)
+RFDD.Equip BP_EquipmentDescriptorGasmask head
+wait 4
+RFDD.HudText
+expect mStackSizeLbl=0<U+2009>+<U+2009>7
+
+log HUDSPLIT hazmat suit: iodine filters only in the depot (9)
+RFDD.Equip BP_EquipmentDescriptorHazmatSuit body
+wait 4
+RFDD.HudText
+expect mStackSizeLbl=0<U+2009>+<U+2009>9
+
+log HUDSPLIT chainsaw (its fuel type is read here, no expect)
+RFDD.Equip Desc_Chainsaw arms
+wait 4
+RFDD.Use chainsaw
+RFDD.HudText
+
+log HUDSPLIT berries: 2 in hand, 10 in the depot; eat one (inventory first: the hand goes first)
+RFDD.Equip Desc_Berry arms 2
+wait 4
+RFDD.HudText
+expect mAmountText=2<U+2009>+<U+2009>10
+RFDD.Use eat
+wait 3
+RFDD.HudText
+expect mAmountText=1<U+2009>+<U+2009>10
+log HUDSPLIT shot: berries 1 + 10, gas mask 0 + 7, hazmat 0 + 9, jetpack 0 + 29
+wait 6
+
+# Final look with thin spaces, every slot expanded by re-equipping. (The font refit after the slot's first layout
+# is checked in the log: at the first berry equip a "held font ... (slot width 0)" line, then within ~1 s one with
+# the slot's width.)
+log HUDSPLIT final look
+RFDD.Equip Desc_Berry arms 2
+RFDD.Equip BP_EquipmentDescriptorGasmask head
+wait 3
+RFDD.HudText
+expect mAmountText=2<U+2009>+<U+2009>10
+expect mStackSizeLbl=0<U+2009>+<U+2009>7
+log HUDSPLIT shot: thin spaces, berries 2 + 10, gas mask 0 + 7
+wait 5
+RFDD.Status
+log HUDSPLIT done
+wait 2
+quit

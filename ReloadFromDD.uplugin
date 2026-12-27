@@ -1,11 +1,11 @@
 {
 	"FileVersion": 3,
 	"Version": 0,
-	"VersionName": "0.1.1",
-	"SemVersion": "0.1.1",
-	"GameVersion": ">=517554",
+	"VersionName": "0.2.0",
+	"SemVersion": "0.2.0",
+	"GameVersion": ">=520140",
 	"FriendlyName": "Reload From DD",
-	"Description": "Your equipment takes its consumables from the Dimensional Depot: weapon ammo, jetpack and chainsaw fuel, gas mask and hazmat filters, and healing items. It follows the game's own \"take from inventory before Dimensional Depot\" setting, and each kind can be switched off in Mod Options.",
+	"Description": "Your equipment takes its consumables from the Dimensional Depot: weapon ammo, jetpack and chainsaw fuel, gas mask and hazmat filters, and healing items. It follows the game's own \"take from inventory before Dimensional Depot\" setting, and each player chooses which kinds to use in their own Mod Options.",
 	"Category": "Modding",
 	"CreatedBy": "Zambie223",
 	"CreatedByURL": "https://github.com/Zambie223",
@@ -27,7 +27,7 @@
 		{
 			"Name": "SML",
 			"Enabled": true,
-			"SemVersion": "^3.12.0"
+			"SemVersion": "^3.12.1"
 		}
 	]
 }

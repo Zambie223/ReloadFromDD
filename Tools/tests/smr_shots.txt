@@ -1,0 +1,107 @@
+# SMR page images (dev build, single player, RFDDHandsOn). RFDD.Shot writes <ScreenShotDir>/RFDD_smr_<name>.png at the
+# render size with the UI; the run script collects them, crops and scales them. Three images (the planned
+# shots 1 and 4 are one image): the HUD split, the low-stock warning, Mod Options.
+# Adding items (inventory, equipment slot or depot) pops a "+N item" notice on the left for 2.5-4 s, so each scene waits
+# after its last addition; removals don't pop one. The held item's slot (the rifle) is always drawn open. Any other
+# equipment slot (the jetpack) opens only for about 5 s after it's equipped (hud3 captures, 2026-12-01: open at +3.8 s and
+# +5.5 s, folded by +7.3 s; the gas mask's slot was open at +4.1 s, its notice gone by then). A depot count change doesn't
+# open it (smr run 2026-12-02). Shot 1 therefore tries two ways, and the better image is kept:
+#   a: an inventory removal (one biofuel taken out; no notice): whether an inventory change opens the slot (untested);
+#   b: the jetpack equipped again, shot 4.2-5.2 s later: notice gone, slot still open (from the captures above).
+wait 15
+log SMRSHOTS start
+r.SetRes 1920x1080w
+RFDD.InvFirst 1
+# Off while the stock is cleared, so no "Out of" warning is on screen in shot 1.
+RFDD.Set LowStockWarning false
+RFDD.Inv Desc_CartridgeStandard clear
+RFDD.Inv Desc_Biofuel clear
+RFDD.Inv Desc_Fuel clear
+RFDD.Inv Desc_Berry clear
+RFDD.Depot Desc_CartridgeStandard -100000
+RFDD.Depot Desc_Biofuel -100000
+RFDD.Depot Desc_Fuel -100000
+# The first "Unscoped Remove" stack trace (a dev-only warning, here from RFDD.Inv ... clear) stalls the game 4-11 s while
+# symbols load; later ones take ~50 ms. Builds up to dev-020-9 read the script clock once per tick, so the wait after
+# that stall came up short (scene 2, 2026-12-02). Prime it here, where nothing is timed.
+RFDD.Inv Desc_Biofuel 1
+RFDD.Inv Desc_Biofuel clear
+wait 1
+wait 2
+
+log SMRSHOTS scene 1: rifle 15/15 with 5 left in the inventory and 40 in the depot; jetpack fuel only in the depot
+RFDD.Depot Desc_CartridgeStandard 41
+RFDD.Depot Desc_Biofuel 32
+RFDD.Inv Desc_CartridgeStandard 20
+# Equipping fills the empty tank with one biofuel (from the depot: none in the inventory yet), leaving 31.
+RFDD.Equip BP_EquipmentDescriptorJetPack back
+RFDD.Equip BP_EquipmentDescriptorRifle arms
+wait 4
+# Inventory first: the magazine takes 15 of the 20 in the inventory.
+RFDD.Use reload
+wait 4
+RFDD.Inv Desc_Biofuel 1
+wait 10
+RFDD.Depot Desc_CartridgeStandard -1
+RFDD.HudText
+expect mStackSizeLbl=1<U+2009>+<U+2009>31
+log SMRSHOTS shot 1a: inventory biofuel taken out; rifle 5 + 40, jetpack 0 + 31
+RFDD.Inv Desc_Biofuel clear
+wait 1
+RFDD.HudText
+expect mStackSizeLbl=5<U+2009>+<U+2009>40
+expect mStackSizeLbl=0<U+2009>+<U+2009>31
+RFDD.Shot smr_1_hud_a1
+wait 1
+RFDD.Shot smr_1_hud_a2
+# Lets anything 1a opened fold again before 1b.
+wait 8
+log SMRSHOTS shot 1b: jetpack equipped again (its tank takes one more biofuel); rifle 5 + 40, jetpack 0 + 30
+RFDD.Equip BP_EquipmentDescriptorJetPack back
+wait 4.2
+RFDD.Shot smr_1_hud_b1
+wait 0.5
+RFDD.Shot smr_1_hud_b2
+wait 0.5
+RFDD.Shot smr_1_hud_b3
+RFDD.HudText
+expect mStackSizeLbl=5<U+2009>+<U+2009>40
+expect mStackSizeLbl=0<U+2009>+<U+2009>30
+
+log SMRSHOTS scene 2: inventory empty, depot 25; a fresh (empty) rifle reloads 15 from the depot, leaving 10: "Low on"
+wait 4
+RFDD.Inv Desc_CartridgeStandard clear
+RFDD.Depot Desc_CartridgeStandard -15
+RFDD.Equip BP_EquipmentDescriptorRifle arms
+RFDD.Set LowStockWarning true
+wait 6
+RFDD.Use reload
+# The reload takes 3.2 s; in the 2026-12-02 run the count read 0 + 10 at +3.4 s and the warning was up at +4.0 s.
+wait 4.5
+RFDD.HudText
+expect mStackSizeLbl=0<U+2009>+<U+2009>10
+log SMRSHOTS shot 2: low-stock warning
+RFDD.Shot smr_2_lowstock_a
+wait 1
+RFDD.Shot smr_2_lowstock_b
+wait 1
+RFDD.Shot smr_2_lowstock_c
+
+log SMRSHOTS scene 3: pause menu > Mods > Reload From DD (all switches at their defaults, on)
+wait 6
+RFDD.Status
+expect low-stock warning on; HUD split on
+RFDD.Key Escape action
+wait 3
+RFDD.Click Mods
+wait 4
+RFDD.Click Reload From DD
+wait 4
+log SMRSHOTS shot 3: Mod Options
+RFDD.Shot smr_3_modoptions_a
+wait 2
+RFDD.Texts
+RFDD.Shot smr_3_modoptions_b
+wait 2
+log SMRSHOTS done
+quit

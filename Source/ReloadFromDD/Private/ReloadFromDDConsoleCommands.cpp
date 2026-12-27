@@ -1,21 +1,23 @@
-// Console commands. On a dedicated server they can be run from the Server Manager console, which the game
-// restricts to administrators. RFDD.Set is refused on clients.
+// Console commands. RFDD.Status works anywhere (on a dedicated server from the Server Manager console, which the game
+// restricts to administrators). RFDD.Set changes this machine's own player's switches, so a dedicated server refuses it.
 
 #include "CoreMinimal.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "ReloadFromDDConstants.h"
+#include "ReloadFromDDHooks.h"
+#include "ReloadFromDDLocal.h"
 #include "ReloadFromDDSubsystem.h"
 
 #if RELOADFROMDD_DEV_COMMANDS
 #include "Equipment/FGEquipment.h"
 #include "FGCentralStorageSubsystem.h"
 #include "FGCharacterPlayer.h"
+#include "FGDriveablePawn.h"
 #include "FGInventoryComponent.h"
 #include "FGInventoryComponentEquipment.h"
 #include "FGPlayerState.h"
 #include "GameFramework/PlayerController.h"
-#include "ReloadFromDDHooks.h"
 #include "Resources/FGItemDescriptor.h"
 #include "UObject/UObjectIterator.h"
 #include "Blueprint/UserWidget.h"
@@ -26,43 +28,53 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Toolkit/ScriptExprHelper.h"
+#include "UObject/SoftObjectPath.h"
 #endif
 
 namespace
 {
-	AReloadFromDDSubsystem* FindSubsystem(UWorld* World, FOutputDevice& Ar)
-	{
-		AReloadFromDDSubsystem* Subsystem = AReloadFromDDSubsystem::Get(World);
-		if (!Subsystem)
-		{
-			Ar.Log(TEXT("Reload From DD is not active in this world (main menu, or not replicated to this client yet)."));
-		}
-		return Subsystem;
-	}
-
 	FAutoConsoleCommandWithWorldArgsAndOutputDevice GStatusCommand(
 		TEXT("RFDD.Status"),
-		TEXT("Shows which consumables Reload From DD takes from the Dimensional Depot."),
+		TEXT("Shows which consumables Reload From DD takes from the Dimensional Depot, for this player and every known player."),
 		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
 		{
-			if (const AReloadFromDDSubsystem* Subsystem = FindSubsystem(World, Ar))
+			if (const AReloadFromDDSubsystem* Subsystem = AReloadFromDDSubsystem::Get(World))
 			{
 				Subsystem->DescribeStatus(Ar);
+				return;
+			}
+			// A client gets the world subsystem late on a big save; this player's own settings already apply.
+			TArray<FString> Lines;
+			Lines.Add(TEXT("Reload From DD status (other players' settings not received yet)"));
+			FReloadFromDDHooks::DescribeStatus(Lines);
+			if (const UReloadFromDDLocal* Local = UReloadFromDDLocal::Get())
+			{
+				Local->DescribeStatus(World, Lines);
+			}
+			for (const FString& Line : Lines)
+			{
+				Ar.Log(Line);
 			}
 		}));
 
 	FAutoConsoleCommandWithWorldArgsAndOutputDevice GSetCommand(
 		TEXT("RFDD.Set"),
-		TEXT("RFDD.Set <Ammo|JetpackFuel|ChainsawFuel|Filters|Healing> <true|false> - changes and saves a switch on the host or server."),
+		TEXT("RFDD.Set <Ammo|JetpackFuel|ChainsawFuel|Filters|Healing|LowStockWarning|DepotSplitHud> <true|false> - changes and saves one of this player's own switches."),
 		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
 		{
 			if (Args.Num() != 2)
 			{
-				Ar.Log(TEXT("Usage: RFDD.Set <Ammo|JetpackFuel|ChainsawFuel|Filters|Healing> <true|false>"));
+				Ar.Log(TEXT("Usage: RFDD.Set <Ammo|JetpackFuel|ChainsawFuel|Filters|Healing|LowStockWarning|DepotSplitHud> <true|false>"));
+				return;
+			}
+			UReloadFromDDLocal* Local = UReloadFromDDLocal::Get();
+			if (!Local)
+			{
+				Ar.Log(TEXT("Reload From DD has not started yet."));
 				return;
 			}
 			FString Message;
-			AReloadFromDDSubsystem::SetConfigValue(World, Args[0], Args[1], Message);
+			Local->SetConfigValue(World, Args[0], Args[1], Message);
 			Ar.Log(Message);
 		}));
 
@@ -76,9 +88,25 @@ namespace
 		}
 	}
 
-	/** Finds a loaded item descriptor class by name, with or without the _C suffix. */
+	/**
+	 * Finds an item descriptor class by name, with or without the _C suffix, among loaded classes. A name with a '/' is
+	 * a package path ("/Mod/Items/Desc_X", or the full "/Mod/Items/Desc_X.Desc_X_C") and is loaded if needed: other
+	 * mods' items are often not loaded until something references them, and the asset registry cannot find them when a
+	 * mod's pak mounts its AssetRegistry.bin elsewhere (Better Guns mounts under Mods/GameFeatures/).
+	 */
 	UClass* FindItemClass(const FString& Name)
 	{
+		if (Name.Contains(TEXT("/")))
+		{
+			FString Path = Name;
+			if (!Path.Contains(TEXT(".")))
+			{
+				Path += TEXT(".") + FPaths::GetBaseFilename(Path) + TEXT("_C");
+			}
+			UClass* Loaded = FSoftClassPath(Path).TryLoadClass<UFGItemDescriptor>();
+			UE_LOG(LogTemp, Log, TEXT("[RFDD dev] load %s -> %s"), *Path, Loaded ? TEXT("loaded") : TEXT("failed"));
+			return Loaded && Loaded->IsChildOf(UFGItemDescriptor::StaticClass()) ? Loaded : nullptr;
+		}
 		const FString WithSuffix = Name.EndsWith(TEXT("_C")) ? Name : Name + TEXT("_C");
 		for (TObjectIterator<UClass> It; It; ++It)
 		{
@@ -108,7 +136,10 @@ namespace
 		int32 Index = 0;
 		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 		{
-			if (AFGCharacterPlayer* Character = Cast<AFGCharacterPlayer>(It->Get() ? It->Get()->GetPawn() : nullptr))
+			APawn* Pawn = It->Get() ? It->Get()->GetPawn() : nullptr;
+			// A driving player's controller holds the vehicle; the character is its driver.
+			const AFGDriveablePawn* Vehicle = Cast<AFGDriveablePawn>(Pawn);
+			if (AFGCharacterPlayer* Character = Vehicle ? Vehicle->GetDriver() : Cast<AFGCharacterPlayer>(Pawn))
 			{
 				if (Index++ == Wanted)
 				{
@@ -301,13 +332,67 @@ namespace
 			LogLines(Ar, {FString::Printf(TEXT("Added %d to slot index %d; now equipped: %s"), Added, Index, Equipped ? *Equipped->GetClass()->GetName() : TEXT("nothing"))});
 		}));
 
+	/** The vehicle RFDD.Drive spawned, removed again by "RFDD.Drive off". */
+	TWeakObjectPtr<AFGDriveablePawn> GDevVehicle;
+
+	FAutoConsoleCommandWithWorldArgsAndOutputDevice GDriveCommand(
+		TEXT("RFDD.Drive"),
+		TEXT("[dev] RFDD.Drive <vehicle class path>|off - spawns a vehicle next to the player and puts the player in it as the driver, or gets out and removes it. Host or server only."),
+		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+		{
+			AFGCharacterPlayer* Character = FindCharacter(World);
+			if (!Character || Args.Num() < 1 || !Character->HasAuthority())
+			{
+				Ar.Log(TEXT("Usage (host or server): RFDD.Drive <vehicle class path>|off"));
+				return;
+			}
+			if (Args[0].Equals(TEXT("off"), ESearchCase::IgnoreCase))
+			{
+				if (AFGDriveablePawn* Driven = Character->GetDrivenVehicle())
+				{
+					Driven->DriverLeave();
+				}
+				if (AFGDriveablePawn* Spawned = GDevVehicle.Get())
+				{
+					Spawned->Destroy();
+				}
+				GDevVehicle.Reset();
+			}
+			else
+			{
+				UClass* VehicleClass = FSoftClassPath(Args[0]).TryLoadClass<AFGDriveablePawn>();
+				if (!VehicleClass || !VehicleClass->IsChildOf(AFGDriveablePawn::StaticClass()))
+				{
+					Ar.Logf(TEXT("Not a vehicle class: %s"), *Args[0]);
+					return;
+				}
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+				const FVector Where = Character->GetActorLocation() + Character->GetActorForwardVector() * 800.0f + FVector(0.0f, 0.0f, 200.0f);
+				AFGDriveablePawn* Vehicle = World->SpawnActor<AFGDriveablePawn>(VehicleClass, Where, Character->GetActorRotation(), Params);
+				if (!Vehicle)
+				{
+					Ar.Log(TEXT("The vehicle could not be spawned."));
+					return;
+				}
+				GDevVehicle = Vehicle;
+				const bool bEntered = Vehicle->DriverEnter(Character);
+				Ar.Logf(TEXT("DriverEnter: %s"), bEntered ? TEXT("true") : TEXT("false"));
+			}
+			// What the hooks see for this character: GetPlayerState() is cleared while driving, the controlling one isn't.
+			const AFGPlayerState* Controlling = Character->GetControllingPlayerState();
+			LogLines(Ar, {FString::Printf(TEXT("driving: %s, own player state: %s, controlling player state: %s; switches the hooks use: %s"),
+				Character->IsDrivingVehicle() ? TEXT("yes") : TEXT("no"), Character->GetPlayerState() ? TEXT("set") : TEXT("none"),
+				Controlling ? TEXT("set") : TEXT("none"), *UReloadFromDDLocal::DescribeMask(RFDD::GetMaskFor(Character)))});
+		}));
+
 	FAutoConsoleCommandWithWorldArgsAndOutputDevice GPriorityCommand(
 		TEXT("RFDD.InvFirst"),
 		TEXT("[dev] RFDD.InvFirst <0|1> - sets the game's \"take from inventory before Dimensional Depot\" setting for the player."),
 		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
 		{
 			AFGCharacterPlayer* Character = FindCharacter(World);
-			AFGPlayerState* PlayerState = Character ? Character->GetPlayerState<AFGPlayerState>() : nullptr;
+			AFGPlayerState* PlayerState = Character ? Character->GetControllingPlayerState() : nullptr;
 			if (!PlayerState)
 			{
 				Ar.Log(TEXT("No player state."));
@@ -322,7 +407,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldArgsAndOutputDevice GUseCommand(
 		TEXT("RFDD.Use"),
-		TEXT("[dev] RFDD.Use <weapon|reload|empty|eat|charge [slot]|jetpack|drain|thrust <on|off>|chainsaw|saw [seconds]> - drives equipment without input."),
+		TEXT("[dev] RFDD.Use <weapon|reload|empty|cycle|why|eat|charge [slot]|jetpack|drain|thrust <on|off>|chainsaw|saw [seconds]|stock> - drives equipment without input (why: the inputs of the game's reload check; stock: what the low-stock warning watches)."),
 		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
 		{
 			TArray<FString> Lines;
@@ -364,6 +449,25 @@ namespace
 			LogLines(Ar, {FString::Printf(TEXT("DumpBP: %d classes written to %s"), Dumped, *Dir)});
 		}));
 
+	/** Text with every character outside printable ASCII written as <U+XXXX>, so test scripts can match it in plain ASCII. */
+	FString EscapeNonAscii(const FString& In)
+	{
+		FString Out;
+		Out.Reserve(In.Len());
+		for (const TCHAR Char : In)
+		{
+			if (Char >= 0x20 && Char < 0x7F)
+			{
+				Out.AppendChar(Char);
+			}
+			else
+			{
+				Out += FString::Printf(TEXT("<U+%04X>"), static_cast<uint32>(Char));
+			}
+		}
+		return Out;
+	}
+
 	/** The non-empty text blocks under a widget, nested user widgets included, as "Name=Text" (hidden ones marked). */
 	void CollectTexts(const UUserWidget* Widget, TArray<FString>& Out, const int32 Depth = 0)
 	{
@@ -375,7 +479,7 @@ namespace
 		{
 			if (const UTextBlock* Text = Cast<UTextBlock>(Child))
 			{
-				const FString Value = Text->GetText().ToString();
+				const FString Value = EscapeNonAscii(Text->GetText().ToString());
 				if (!Value.IsEmpty())
 				{
 					const ESlateVisibility Visibility = Text->GetVisibility();

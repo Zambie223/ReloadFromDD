@@ -1,0 +1,50 @@
+# Client half of the Better Guns multiplayer test (see mp_host_bg.txt). Starts once this client's own character exists;
+# at t=10 it tells the host its t by switching ChainsawFuel off for 3 s. Actions sit mid-slot.
+# Client: -userdir=<own folder> -ExecCmds="RFDD.ScriptOnLoad <this file>,open 127.0.0.1:7777"
+wait 10
+log CLIENT start
+RFDD.Status
+log CLIENT sync (t=10): ChainsawFuel off for 3 s tells the host this script's t
+RFDD.Set ChainsawFuel false
+wait 3
+RFDD.Set ChainsawFuel true
+
+wait 32
+log CLIENT slot 1 (t=45): ARM-A1 reload from the depot (Better Guns' 50-round magazine)
+RFDD.Use weapon
+expect spare (as the weapon sees it) 100, can reload yes
+RFDD.Use reload
+wait 6
+RFDD.Use weapon
+expect Equip_ARM_A1_C: loaded 50 / 15
+expect Desc_CartridgeStandard_C: inventory 0, depot 50
+# The low-stock warning's "one magazine" for this weapon is the most it was seen holding (50), not the type's 15.
+RFDD.Use stock
+expect Desc_CartridgeStandard_C [Ammo]: total 50, low below 50
+RFDD.HudText
+expect mStackSizeLbl=0<U+2009>+<U+2009>50
+
+wait 19
+log CLIENT slot 2 (t=70): SM-237 reload from the depot (10-round magazine)
+RFDD.Use weapon
+expect spare (as the weapon sees it) 100, can reload yes
+RFDD.Use reload
+wait 6
+RFDD.Use weapon
+expect Equip_SM_237_C: loaded 10 / 15
+expect Desc_CartridgeStandard_C: inventory 0, depot 90
+RFDD.Use stock
+expect Desc_CartridgeStandard_C [Ammo]: total 90, low below 15
+
+wait 19
+log CLIENT slot 3 (t=95): ARM-A1 with 30 in the depot: a partial reload
+RFDD.Use weapon
+expect spare (as the weapon sees it) 30, can reload yes
+RFDD.Use reload
+wait 6
+RFDD.Use weapon
+expect Equip_ARM_A1_C: loaded 30 / 15
+expect Desc_CartridgeStandard_C: inventory 0, depot 0
+log CLIENT DONE
+wait 15
+quit
